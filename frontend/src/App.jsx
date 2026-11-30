@@ -40,8 +40,19 @@ export default function App() {
 
     api('/auth/me')
       .then(setUser)
-      .catch(() => setToken(null))
+      .catch(() => { setToken(null); setUser(null); })
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const syncHistory = (event) => {
+      const state = event.state || {};
+      const nextSection = state.vlSection || (window.location.hash.replace(/^#/, '').startsWith('assessment-') ? 'overview' : window.location.hash.replace(/^#/, '')) || 'dashboard';
+      setSection(['dashboard','assessments','findings','reports','traffic','users','audit','overview','assessment-scans','assessment-findings','assessment-reports'].includes(nextSection) ? nextSection : 'dashboard');
+      setSelected(state.vlAssessment && typeof state.vlAssessment === 'object' ? state.vlAssessment : null);
+    };
+    window.addEventListener('popstate', syncHistory);
+    return () => window.removeEventListener('popstate', syncHistory);
   }, []);
 
   useEffect(() => {
@@ -54,6 +65,16 @@ export default function App() {
     return () => window.removeEventListener('vl-logout', onLogout);
   }, []);
 
+  function goBack() {
+    if (selected) {
+      setSelected(null);
+      setSection('assessments');
+      try { window.history.pushState({ vlSection: 'assessments', vlAssessment: null }, '', '#assessments'); } catch { /* ignore */ }
+      return;
+    }
+    if (window.history.length > 1) window.history.back(); else navigate('dashboard');
+  }
+
   function logout() {
     setToken(null);
     setUser(null);
@@ -62,6 +83,7 @@ export default function App() {
 
   function navigate(key) {
     setSection(key);
+    try { window.history.pushState({ vlSection: key, vlAssessment: null }, '', `#${key}`); } catch { /* ignore history errors */ }
 
     if (
       ['assessments', 'dashboard', 'findings', 'reports', 'traffic', 'users', 'audit'].includes(key)
@@ -169,6 +191,7 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="breadcrumb">
+            <button className="text-button mr-2" type="button" onClick={goBack} title="Back to previous page">← Back</button>
             <span>VulneraLens</span>
 
             {isAssessmentView ? (
@@ -261,6 +284,7 @@ export default function App() {
       onOpen={(a) => {
         setSelected(a);
         setSection('overview');
+        try { window.history.pushState({ vlSection: 'overview', vlAssessment: a }, '', `#assessment-${a.id}`); } catch { /* ignore */ }
       }}
     />
   ) : selected ? (

@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
@@ -8,8 +7,36 @@ import { runZapScan } from '../services/zap.js';
 import { runNiktoScan } from '../services/nikto.js';
 
 const router = Router();
-
 router.use(authenticate);
+
+async function markScanFailed(scanId, err) {
+  const message = String(err?.message || err || 'Scan runner failed').slice(0, 3000);
+
+  try {
+    await pool.execute(
+      `UPDATE scans
+       SET status = 'failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           error_message = COALESCE(error_message, ?),
+           stderr_text = COALESCE(stderr_text, ?)
+       WHERE id = ? AND status IN ('queued', 'running')`,
+      [message, message, scanId]
+    );
+
+    await pool.execute(
+      `UPDATE tool_runs
+       SET status = 'failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           error_message = COALESCE(error_message, ?),
+           stderr_text = COALESCE(stderr_text, ?)
+       WHERE scan_id = ?
+         AND status IN ('pending', 'queued', 'running')`,
+      [message, message, scanId]
+    );
+  } catch (dbError) {
+    console.error(`[scan ${scanId}] could not persist failure:`, dbError.message);
+  }
+}
 
 // Execute a scan against a target assigned to this assessment.
 router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
@@ -80,17 +107,14 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
     );
 
     if (normalizedType === 'nmap_dns' || normalizedType === 'nmap') {
-      runNmapDnsScan(scanId, target.target_url).catch((err) => {
-        console.error(`[scan ${scanId}] nmap_dns failed:`, err.message);
-      });
+      runNmapDnsScan(scanId, target.target_url)
+        .catch((err) => markScanFailed(scanId, err));
     } else if (normalizedType === 'zap' || normalizedType === 'owasp_zap') {
-      runZapScan(scanId, target.target_url).catch((err) => {
-        console.error(`[scan ${scanId}] zap failed:`, err.message);
-      });
+      runZapScan(scanId, target.target_url)
+        .catch((err) => markScanFailed(scanId, err));
     } else if (normalizedType === 'nikto') {
-      runNiktoScan(scanId, target.target_url).catch((err) => {
-        console.error(`[scan ${scanId}] nikto failed:`, err.message);
-      });
+      runNiktoScan(scanId, target.target_url)
+        .catch((err) => markScanFailed(scanId, err));
     } else {
       await pool.execute("UPDATE scans SET status='failed', error_message='Unsupported scanner type', completed_at=NOW() WHERE id=?", [scanId]);
       return res.status(400).json({ error: 'Supported scanners: nmap_dns, zap, nikto' });

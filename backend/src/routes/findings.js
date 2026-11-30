@@ -1,22 +1,38 @@
-
 import { Router } from 'express';
 import pool from '../config/db.js';
-import { authorize } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { isPositiveInt } from '../utils/validators.js';
+import { analyzeFinding } from '../services/ai.js';
 
 const router = Router();
 
-const VALID_SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
+router.use(authenticate);
 
-// ============================================================
-// LIST FINDINGS
+const VALID_SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
+const VALID_DECISIONS = ['confirmed', 'false_positive', 'needs_retest', 'mitigated'];
+
 // GET /api/findings
-// archived=1 returns archived findings
-// ============================================================
 router.get('/', authorize('administrator', 'assessor'), async (req, res) => {
   const archived = req.query.archived === '1';
+  const assessmentId = req.query.assessment_id
+    ? Number(req.query.assessment_id)
+    : null;
+
+  if (assessmentId !== null && !isPositiveInt(assessmentId)) {
+    return res.status(400).json({ error: 'Invalid assessment_id' });
+  }
 
   try {
+    const conditions = [
+      archived ? 'f.archived_at IS NOT NULL' : 'f.archived_at IS NULL',
+    ];
+    const params = [];
+
+    if (assessmentId !== null) {
+      conditions.push('s.assessment_id = ?');
+      params.push(assessmentId);
+    }
+
     const [rows] = await pool.execute(
       `SELECT
           f.*,
@@ -24,17 +40,20 @@ router.get('/', authorize('administrator', 'assessor'), async (req, res) => {
           s.target_id,
           s.scanner_type,
           t.target_url,
-          a.name AS assessment_name
+          a.name AS assessment_name,
+          COALESCE(rc.review_count, 0) AS review_count
        FROM findings f
        LEFT JOIN scans s ON f.scan_id = s.id
        LEFT JOIN targets t ON s.target_id = t.id
        LEFT JOIN assessments a ON s.assessment_id = a.id
-       WHERE ${
-         archived
-           ? 'f.archived_at IS NOT NULL'
-           : 'f.archived_at IS NULL'
-       }
-       ORDER BY f.created_at DESC`
+       LEFT JOIN (
+         SELECT finding_id, COUNT(*) AS review_count
+         FROM assessor_reviews
+         GROUP BY finding_id
+       ) rc ON rc.finding_id = f.id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY f.created_at DESC`,
+      params
     );
 
     return res.json(rows);
@@ -44,16 +63,13 @@ router.get('/', authorize('administrator', 'assessor'), async (req, res) => {
   }
 });
 
-// ============================================================
-// CREATE FINDING MANUALLY
-// POST /api/findings
-// ============================================================
+// POST /api/findings - create manual finding
 router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
   const {
     scan_id,
     title,
     description,
-    severity,
+    severity = 'info',
     affected_url,
     evidence,
     remediation,
@@ -71,74 +87,37 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
     return res.status(400).json({ error: 'Valid scan_id is required' });
   }
 
-  if (
-    typeof title !== 'string' ||
-    title.trim().length < 2 ||
-    title.trim().length > 200
-  ) {
+  if (typeof title !== 'string' || title.trim().length < 2 || title.trim().length > 200) {
     return res.status(400).json({ error: 'Title must be 2-200 characters' });
   }
 
-  const sev = severity ?? 'info';
-
-  if (!VALID_SEVERITIES.includes(sev)) {
+  if (!VALID_SEVERITIES.includes(severity)) {
     return res.status(400).json({ error: 'Invalid severity' });
   }
 
-  for (const [key, value, max] of [
-    ['description', description, 10000],
-    ['evidence', evidence, 10000],
-    ['remediation', remediation, 10000],
-    ['affected_url', affected_url, 500],
-    ['http_method', http_method, 20],
-    ['affected_parameter', affected_parameter, 255],
-    ['payload', payload, 10000],
-    ['request_evidence', request_evidence, 10000],
-    ['response_evidence', response_evidence, 10000],
-    ['references_text', references_text, 10000],
-  ]) {
-    if (
-      value !== undefined &&
-      value !== null &&
-      (typeof value !== 'string' || value.length > max)
-    ) {
-      return res.status(400).json({ error: `Invalid ${key}` });
-    }
-  }
-
   try {
-    const [scan] = await pool.execute(
+    const [scanRows] = await pool.execute(
       'SELECT id FROM scans WHERE id = ?',
       [scanId]
     );
 
-    if (scan.length === 0) {
+    if (!scanRows.length) {
       return res.status(404).json({ error: 'Scan not found' });
     }
 
-    const [result] = await pool.execute(
+    const [insert] = await pool.execute(
       `INSERT INTO findings (
-        scan_id,
-        title,
-        description,
-        severity,
-        affected_url,
-        evidence,
-        remediation,
-        source_tool,
-        http_method,
-        affected_parameter,
-        payload,
-        request_evidence,
-        response_evidence,
-        references_text
+        scan_id, title, description, severity, affected_url,
+        evidence, remediation, source_tool, http_method,
+        affected_parameter, payload, request_evidence,
+        response_evidence, references_text
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, 'Manual review', ?, ?, ?, ?, ?, ?)`,
       [
         scanId,
         title.trim(),
         description || null,
-        sev,
+        severity,
         affected_url || null,
         evidence || null,
         remediation || null,
@@ -151,15 +130,190 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
       ]
     );
 
-    const [rows] = await pool.execute(
+    const [created] = await pool.execute(
       'SELECT * FROM findings WHERE id = ?',
-      [result.insertId]
+      [insert.insertId]
     );
 
-    return res.status(201).json(rows[0]);
+    return res.status(201).json(created[0]);
   } catch (err) {
     console.error('[create finding]', err.message);
     return res.status(500).json({ error: 'Failed to create finding' });
+  }
+});
+
+// POST /api/findings/:id/analyze
+// AI analysis is advisory and never changes the human verification status.
+router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, res) => {
+  const findingId = Number(req.params.id);
+
+  if (!isPositiveInt(findingId)) {
+    return res.status(400).json({ error: 'Invalid finding ID' });
+  }
+
+  try {
+    const [rows] = await pool.execute(
+      'SELECT * FROM findings WHERE id = ? AND archived_at IS NULL',
+      [findingId]
+    );
+
+    if (!rows.length) {
+      return res.status(404).json({ error: 'Finding not found' });
+    }
+
+    const analysis = await analyzeFinding(rows[0]);
+    const result = analysis.result;
+
+    await pool.execute(
+      `UPDATE findings
+       SET ai_explanation = ?,
+           ai_severity = ?,
+           ai_confidence = ?,
+           ai_remediation = ?,
+           ai_model = ?,
+           ai_analyzed_at = NOW()
+       WHERE id = ?`,
+      [
+        result.explanation,
+        result.severity,
+        result.confidence,
+        result.remediation,
+        analysis.model,
+        findingId,
+      ]
+    );
+
+    // AI log failure must not invalidate a successfully saved analysis.
+    try {
+      await pool.execute(
+        `INSERT INTO ai_logs
+         (finding_id, user_id, model, sent_payload, redacted_prompt, response_text)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          findingId,
+          req.user.id,
+          analysis.model,
+          JSON.stringify(analysis.payload),
+          JSON.stringify(analysis.payload),
+          JSON.stringify(result),
+        ]
+      );
+    } catch (logErr) {
+      console.warn('[AI log]', logErr.message);
+    }
+
+    return res.json({
+      finding_id: findingId,
+      ...result,
+      ai_model: analysis.model,
+      ai_analyzed_at: new Date().toISOString(),
+      ai_errors: analysis.errors,
+    });
+  } catch (err) {
+    console.error('[analyze finding]', err.message);
+    return res.status(500).json({ error: 'Failed to analyze finding' });
+  }
+});
+
+// GET /api/findings/:id/reviews
+router.get('/:id/reviews', authorize('administrator', 'assessor'), async (req, res) => {
+  const findingId = Number(req.params.id);
+
+  if (!isPositiveInt(findingId)) {
+    return res.status(400).json({ error: 'Invalid finding ID' });
+  }
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT r.*, u.name AS assessor_name
+       FROM assessor_reviews r
+       JOIN users u ON u.id = r.assessor_id
+       WHERE r.finding_id = ?
+       ORDER BY r.reviewed_at DESC, r.id DESC`,
+      [findingId]
+    );
+
+    return res.json(rows);
+  } catch (err) {
+    console.error('[finding reviews]', err.message);
+    return res.status(500).json({ error: 'Failed to load reviews' });
+  }
+});
+
+// POST /api/findings/:id/reviews
+router.post('/:id/reviews', authorize('administrator', 'assessor'), async (req, res) => {
+  const findingId = Number(req.params.id);
+  const { decision, remarks, severity } = req.body ?? {};
+
+  if (!isPositiveInt(findingId)) {
+    return res.status(400).json({ error: 'Invalid finding ID' });
+  }
+
+  if (!VALID_DECISIONS.includes(decision)) {
+    return res.status(400).json({ error: 'Invalid review decision' });
+  }
+
+  if (typeof remarks !== 'string' || remarks.trim().length < 2 || remarks.length > 5000) {
+    return res.status(400).json({ error: 'Review remarks must be 2-5000 characters' });
+  }
+
+  if (severity !== undefined && !VALID_SEVERITIES.includes(severity)) {
+    return res.status(400).json({ error: 'Invalid severity' });
+  }
+
+  // needs_retest is a review decision; findings.status ENUM has no such value.
+  // Keep the finding open until a new scan/review verifies it.
+  const findingStatus = decision === 'needs_retest' ? 'open' : decision;
+
+  let connection;
+
+  try {
+    const [existing] = await pool.execute(
+      'SELECT id FROM findings WHERE id = ? AND archived_at IS NULL',
+      [findingId]
+    );
+
+    if (!existing.length) {
+      return res.status(404).json({ error: 'Finding not found' });
+    }
+
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    await connection.execute(
+      `INSERT INTO assessor_reviews
+       (finding_id, assessor_id, decision, remarks)
+       VALUES (?, ?, ?, ?)`,
+      [findingId, req.user.id, decision, remarks.trim()]
+    );
+
+    await connection.execute(
+      `UPDATE findings
+       SET status = ? ${severity ? ', severity = ?' : ''}
+       WHERE id = ?`,
+      severity
+        ? [findingStatus, severity, findingId]
+        : [findingStatus, findingId]
+    );
+
+    await connection.commit();
+
+    const [reviewRows] = await pool.execute(
+      `SELECT r.*, u.name AS assessor_name
+       FROM assessor_reviews r
+       JOIN users u ON u.id = r.assessor_id
+       WHERE r.finding_id = ?
+       ORDER BY r.reviewed_at DESC, r.id DESC`,
+      [findingId]
+    );
+
+    return res.status(201).json(reviewRows[0]);
+  } catch (err) {
+    if (connection) await connection.rollback();
+    console.error('[submit finding review]', err.message);
+    return res.status(500).json({ error: 'Failed to submit review' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

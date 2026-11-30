@@ -3,7 +3,7 @@ services:
   db:
     image: mariadb:10.4
     environment:
-      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_ROOT_PASSWORD: 
       MYSQL_DATABASE: vulneralens_db
     ports:
       - "3307:3306"
@@ -59,6 +59,8 @@ services:
 
   frontend:
     build: ./frontend
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:5050
     ports:
       - "5173:5173"
     depends_on:

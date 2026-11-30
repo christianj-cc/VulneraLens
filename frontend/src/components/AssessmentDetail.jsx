@@ -158,17 +158,48 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   useEffect(() => { if (scanArchiveView) api(`/scans?assessment_id=${assessmentId}&archived=1`).then(setScanList).catch(e=>setError(e.message)); else setScanList(scans); }, [scanArchiveView, assessmentId, scans]);
   async function archiveScan(scan) { try { await api(`/scans/${scan.id}/${scanArchiveView?'restore':'archive'}`, {method:'POST'}); if(scanArchiveView) setScanList(prev=>prev.filter(x=>x.id!==scan.id)); else setScanList(prev=>prev.filter(x=>x.id!==scan.id)); reload(); } catch(e){setError(e.message);} }
   useEffect(() => { if (!targetId && targets.length) setTargetId(String(targets[0].id)); }, [targets, targetId]);
+
   async function showDetails(id) {
-    if (expandedScan === id) { setExpandedScan(null); return; }
+    if (expandedScan === id) {
+      setExpandedScan(null);
+      return;
+    }
+
     setExpandedScan(id);
-    try { const detail = await api(`/scans/${id}/details`); setScanDetails(prev => ({...prev, [id]: detail})); } catch (e) { setError(e.message); }
+
+    setScanDetails((prev) => ({
+      ...prev,
+      [id]: { loading: true },
+    }));
+
+    try {
+      const detail = await api(`/scans/${id}/details`);
+
+      setScanDetails((prev) => ({
+        ...prev,
+        [id]: {
+          ...detail,
+          loading: false,
+          error: null,
+        },
+      }));
+    } catch (err) {
+      setScanDetails((prev) => ({
+        ...prev,
+        [id]: {
+          loading: false,
+          error: err.message,
+        },
+      }));
+    }
   }
 
   useEffect(() => {
     if (!expandedScan || !scans.some(scan => scan.id===expandedScan && ['queued','running'].includes(scan.status))) return;
-    const timer = window.setInterval(() => api(`/scans/${expandedScan}/details`).then(detail=>setScanDetails(prev=>({...prev,[expandedScan]:detail}))).catch(()=>{}), 3000);
+    const timer = window.setInterval(() => api(`/scans/${expandedScan}/details`).then(detail=>setScanDetails(prev=>({...prev,[expandedScan]:{...detail,loading:false,error:null}}))).catch((err)=>setScanDetails(prev=>({...prev,[expandedScan]:{loading:false,error:err.message}}))), 3000);
     return () => window.clearInterval(timer);
   }, [expandedScan, scans]);
+
   async function add(e) {
     e.preventDefault();
     try {
@@ -188,8 +219,8 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
 
   return (
     <Section title="Assessment activity">
-      <p className="helper-text !mx-0">Run tools only against the configured DVWA instance. Nmap checks ports and services; DNS enumeration resolves the configured host; ZAP crawls and checks web behavior; Nikto checks server configuration and exposed files.</p>
-      <details className="panel p-3 text-sm"><summary className="font-semibold cursor-pointer">Tool information and limitations</summary><div className="mt-2 space-y-2"><p><b>Nmap:</b> identifies open ports and service/version details; service detection may be incomplete or inaccurate.</p><p><b>DNS Enumeration:</b> resolves the configured hostname to address records; it does not perform broad third-party domain enumeration.</p><p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p><p><b>Nikto:</b> checks web-server configuration and common exposed resources; findings are indicators that require manual verification.</p></div></details>
+      <p className="helper-text !mx-0">Run tools only against the configured DVWA instance. Each tool run saves its configuration, timestamps, duration, progress, version when available, raw output, parsed results, and error output in Tool details.</p>
+      <details className="panel p-3 text-sm"><summary className="font-semibold cursor-pointer">Tool information and limitations</summary><div className="mt-2 space-y-2"><p><b>Nmap:</b> identifies open ports and service/version details; service detection may be incomplete or inaccurate.</p><p><b>DNS Enumeration:</b> resolves the configured hostname to address records; it does not perform broad third-party domain enumeration.</p><p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p><p><b>Nikto:</b> checks web-server configuration and common exposed resources; findings are indicators that require manual verification.</p><p><b>Tool evidence:</b> expand a scan and its Tool details to inspect each tool's configuration, progress, duration, stdout/stderr, parsed results, and any errors. A queued status means the scan record was created and is waiting to begin; it is not proof the tool has run.</p></div></details>
       <div className="border border-line p-3 text-sm"><b>Configured DVWA target:</b> {targets[0]?.target_url || 'Loading target…'} <span className="ml-2">{targetStatus?.status==='reachable'?'Reachable':targetStatus?.status==='unreachable'?'Unreachable':'Checking…'}</span>{targetStatus?.http_status&&<span> · HTTP {targetStatus.http_status}</span>}{targetStatus?.error&&<p className="text-amber-700">{targetStatus.error}</p>}</div>
       {targets.length === 0 && <p className="text-sm text-ink/60">The configured DVWA target is not linked. Reopen or recreate the assessment after checking DVWA configuration.</p>}
       <form onSubmit={add} className="flex flex-wrap items-end gap-3">
@@ -207,7 +238,92 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
         {scanList.map((s) => (
           <li key={s.id} className="border-b border-line py-2">
             <div className="flex flex-wrap items-center gap-2">Scan #{s.id} — {s.scanner_type} on <span className="font-mono text-xs">{s.target_url}</span> <Badge value={s.status} /><button className="text-button" onClick={() => showDetails(s.id)}>{expandedScan===s.id?'Hide tool details':'Tool details'}</button><button className="text-button" onClick={()=>archiveScan(s)}>{scanArchiveView?'Restore':'Archive'}</button></div>
-            {expandedScan===s.id&&<div className="mt-2 border-l-2 border-line pl-3 text-xs space-y-2">{scanDetails[s.id]?.tool_runs?.map(run=><div key={run.id} className="space-y-1"><b>{run.tool_name}</b> <Badge value={run.status}/><p>Progress: {run.progress_pct??0}% · Config: {run.command_config||'Not recorded'}</p><p>Started: {run.started_at?new Date(run.started_at).toLocaleString():'—'} · Finished: {run.completed_at?new Date(run.completed_at).toLocaleString():'—'} · Duration: {run.duration_ms??'—'} ms</p>{run.error_message&&<p className="text-red-600">{run.error_message}</p>}{run.stdout_text&&<details><summary>Stdout</summary><pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stdout_text}</pre></details>}{run.stderr_text&&<details><summary>Stderr</summary><pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stderr_text}</pre></details>}{run.parsed_results&&<details><summary>Parsed results</summary><pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.parsed_results}</pre></details>}</div>)}{!scanDetails[s.id]&&<span>Loading execution details…</span>}</div>}
+           {expandedScan === s.id && (
+  <div className="mt-2 border-l-2 border-line pl-3 text-xs space-y-3">
+
+    {scanDetails[s.id]?.loading && (
+      <p>Loading execution details…</p>
+    )}
+
+    {scanDetails[s.id]?.error && (
+      <p className="text-red-600">
+        Error loading details: {scanDetails[s.id].error}
+      </p>
+    )}
+
+    {scanDetails[s.id]?.tool_runs?.map((run) => (
+      <div key={run.id} className="space-y-1 border-b border-line pb-3">
+        <b>{run.tool_name}</b>
+        <Badge value={run.status} />
+
+        <p>
+          Progress: {run.progress_pct ?? 0}% ·
+          Version: {run.tool_version || 'Not recorded'}
+        </p>
+
+        <p>
+          <b>Workflow/configuration:</b>
+          {' '}{run.command_config || 'Not recorded'}
+        </p>
+
+        <p>
+          Started: {run.started_at
+            ? new Date(run.started_at).toLocaleString()
+            : '—'}
+          {' · '}
+          Finished: {run.completed_at
+            ? new Date(run.completed_at).toLocaleString()
+            : '—'}
+          {' · '}
+          Duration: {run.duration_ms ?? '—'} ms
+        </p>
+
+        {run.error_message && (
+          <p className="text-red-600">
+            {run.error_message}
+          </p>
+        )}
+
+        {run.stdout_text && (
+          <details>
+            <summary>Stdout</summary>
+            <pre className="whitespace-pre-wrap max-h-48 overflow-auto">
+              {run.stdout_text}
+            </pre>
+          </details>
+        )}
+
+        {run.stderr_text && (
+          <details>
+            <summary>Stderr</summary>
+            <pre className="whitespace-pre-wrap max-h-48 overflow-auto">
+              {run.stderr_text}
+            </pre>
+          </details>
+        )}
+
+        {run.parsed_results && (
+          <details>
+            <summary>Parsed results</summary>
+            <pre className="whitespace-pre-wrap max-h-48 overflow-auto">
+              {typeof run.parsed_results === 'string'
+                ? run.parsed_results
+                : JSON.stringify(run.parsed_results, null, 2)}
+            </pre>
+          </details>
+        )}
+      </div>
+    ))}
+
+    {scanDetails[s.id] &&
+      !scanDetails[s.id].loading &&
+      !scanDetails[s.id].error &&
+      (scanDetails[s.id].tool_runs || []).length === 0 && (
+        <p>No tool execution records were returned.</p>
+      )}
+
+  </div>
+)}
           </li>
         ))}
       </ul>
@@ -222,6 +338,7 @@ function Findings({ scans, findings, reload, setError }) {
   const [reviewing, setReviewing] = useState(null);
   const [analyzing, setAnalyzing] = useState(null);
   const [aiNotes, setAiNotes] = useState({}); // finding id -> why live AI was unavailable
+  const [recreating, setRecreating] = useState(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   async function add(e) {
@@ -278,6 +395,9 @@ function Findings({ scans, findings, reload, setError }) {
             <button className="ml-auto text-accent underline" disabled={analyzing === f.id} onClick={() => analyze(f.id)}>
               {analyzing === f.id ? 'Analyzing…' : f.ai_explanation ? 'Re-analyze' : 'Analyze with AI'}
             </button>
+            <button className="text-accent underline" onClick={() => setRecreating(recreating === f.id ? null : f.id)}>
+              {recreating === f.id ? 'Hide reproduction' : 'Recreate vulnerability'}
+            </button>
             <button className="text-accent underline" onClick={() => setReviewing(reviewing === f.id ? null : f.id)}>
               {reviewing === f.id ? 'Close' : 'Review'}
             </button>
@@ -285,6 +405,7 @@ function Findings({ scans, findings, reload, setError }) {
           {f.affected_url && <p className="mt-1 font-mono text-xs">{f.affected_url}</p>}
           {f.description && <p className="mt-1">{f.description}</p>}
           {f.evidence && <p className="mt-1 text-ink/70"><b>Evidence:</b> {f.evidence}</p>}
+          {recreating === f.id && <div className="mt-3 border-t border-line pt-3 space-y-2"><h3 className="font-semibold">Vulnerability reproduction guide (DVWA only)</h3><p className="text-sm">Only perform these steps against the configured local DVWA target. This walkthrough uses the captured scan data and avoids inventing a payload when none was recorded.</p><ol className="list-decimal pl-5 text-sm space-y-1"><li>Open the DVWA target listed in this assessment and sign in using the configured test account.</li><li>Navigate to the affected page or endpoint: <code className="break-all">{f.affected_url || 'No affected URL captured'}</code></li><li>Review the request method: <code>{f.http_method || 'Not recorded'}</code>, and the parameter/field: <code>{f.affected_parameter || 'Not recorded'}</code>.</li><li>Inspect the captured payload or input: <code className="break-all">{f.payload || 'No payload recorded; use scan evidence to identify the triggering input before testing.'}</code>.</li><li>Compare the response with expected secure behavior. Captured response: <code className="break-all">{f.response_evidence || 'No response-specific evidence recorded.'}</code></li></ol><div className="text-sm space-y-1"><p><b>Why this finding was raised:</b> {f.description || f.ai_explanation || 'The scanner detected a behavior requiring manual verification.'}</p><p><b>Evidence:</b> {f.evidence || f.request_evidence || 'No raw evidence was saved.'}</p><p><b>Fix and retest:</b> {f.ai_remediation || f.remediation || 'Apply the appropriate server-side validation or configuration fix, then rerun the same scan and verify that the alert is no longer present.'}</p></div></div>}
           {f.remediation && <p className="mt-1 text-ink/70"><b>Remediation:</b> {f.remediation}</p>}
           {analyzing === f.id && (
             <p className="mt-2 border border-line bg-surface px-3 py-2 text-xs">AI is analyzing this finding…</p>
@@ -365,53 +486,130 @@ function Review({ findingId, reload, setError }) {
   const [decision, setDecision] = useState('confirmed');
   const [remarks, setRemarks] = useState('');
   const [severity, setSeverity] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      setReviews(await api(`/findings/${findingId}/reviews`));
-    } catch (e) {
-      setError(e.message);
-    }
-  }, [findingId, setError]);
-
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => {
-    if (!scans.some(scan => ['queued','running'].includes(scan.status))) return;
-    const timer = window.setInterval(load, 3000);
-    return () => window.clearInterval(timer);
-  }, [scans, load]);
-
-  async function submit(e) {
-    e.preventDefault();
-    try {
-      await api(`/findings/${findingId}/reviews`, { method: 'POST', body: { decision, remarks, ...(severity ? { severity } : {}) } });
-      setRemarks('');
-      await load();
-      reload();
+      const data = await api(`/findings/${findingId}/reviews`);
+      setReviews(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message);
     }
+  }, [findingId, setError]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+
+    setBusy(true);
+
+    try {
+      await api(`/findings/${findingId}/reviews`, {
+        method: 'POST',
+        body: {
+          decision,
+          remarks: remarks.trim(),
+          ...(severity ? { severity } : {}),
+        },
+      });
+
+      setRemarks('');
+      await load();
+      await reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
+  const decisionLabels = {
+    confirmed: 'Confirm finding',
+    false_positive: 'Reject as false positive',
+    needs_retest: 'Needs retesting',
+    mitigated: 'Mark as mitigated',
+  };
+
   return (
-    <div className="review-panel mt-3 space-y-2 border-t border-line pt-3"><div><p className="field-kicker">Human verification</p><p className="helper-text">Check the technical evidence before choosing a decision. Your decision, notes, and timestamp are recorded.</p></div>
-      <form onSubmit={submit} className="flex flex-wrap gap-2">
-        <select className={`${inputCls} !w-auto`} value={decision} onChange={(e) => setDecision(e.target.value)}>
-          {DECISIONS.map((d) => <option key={d} value={d}>{({ confirmed: "Confirm finding", false_positive: "Reject as false positive", needs_retest: "Needs retesting", mitigated: "Mark as mitigated" })[d]}</option>)}
-        </select>
-        <select className={`${inputCls} !w-auto`} value={severity} onChange={(e) => setSeverity(e.target.value)}>
-          <option value="">Keep current severity</option>
-          {SEVERITIES.map(v => <option key={v} value={v}>{v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}</option>)}
-        </select>
-        <input className={`${inputCls} flex-1`} placeholder="Verification notes (explain your decision)" value={remarks} onChange={(e) => setRemarks(e.target.value)} required />
-        <button className={btnCls}>Submit review</button>
-      </form>
-      {reviews.map((r) => (
-        <p key={r.id} className="text-xs">
-          <b>{r.assessor_name}</b> → {r.decision}
-          {r.remarks && `: ${r.remarks}`} <span className="text-ink/50">({new Date(r.reviewed_at).toLocaleString()})</span>
+    <div className="review-panel mt-3 space-y-3 border-t border-line pt-3">
+      <div>
+        <p className="field-kicker">Human verification</p>
+        <p className="helper-text">
+          Verify the technical evidence before choosing a decision.
+          Your decision, notes, and timestamp will be saved.
         </p>
-      ))}
+      </div>
+
+      <form onSubmit={submit} className="flex flex-wrap gap-2">
+        <select
+          className={`${inputCls} !w-auto`}
+          value={decision}
+          onChange={(e) => setDecision(e.target.value)}
+          disabled={busy}
+        >
+          {DECISIONS.map((d) => (
+            <option key={d} value={d}>
+              {decisionLabels[d]}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className={`${inputCls} !w-auto`}
+          value={severity}
+          onChange={(e) => setSeverity(e.target.value)}
+          disabled={busy}
+        >
+          <option value="">Keep current severity</option>
+          {SEVERITIES.map((v) => (
+            <option key={v} value={v}>
+              {v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}
+            </option>
+          ))}
+        </select>
+
+        <input
+          className={`${inputCls} flex-1`}
+          placeholder="Verification notes (explain your decision)"
+          value={remarks}
+          onChange={(e) => setRemarks(e.target.value)}
+          required
+          minLength={2}
+          maxLength={5000}
+          disabled={busy}
+        />
+
+        <button className={btnCls} disabled={busy}>
+          {busy ? 'Saving review…' : 'Submit review'}
+        </button>
+      </form>
+
+      <div className="space-y-1">
+        <p className="field-kicker">Review history</p>
+
+        {reviews.length === 0 && (
+          <p className="text-sm text-ink/60">No reviews recorded yet.</p>
+        )}
+
+        {reviews.map((r) => (
+          <div key={r.id} className="border border-line p-2 text-xs">
+            <strong>{r.assessor_name || 'Assessor'}</strong>
+            <span> → {decisionLabels[r.decision] || r.decision}</span>
+
+            {r.remarks && <p className="mt-1">{r.remarks}</p>}
+
+            <span className="text-ink/50">
+              {r.reviewed_at
+                ? new Date(r.reviewed_at).toLocaleString()
+                : 'Time not recorded'}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

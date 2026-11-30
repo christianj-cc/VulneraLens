@@ -20,7 +20,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/assessments', assessmentRoutes);
 app.use('/api/targets', targetRoutes);
 app.use('/api/scans', scanRoutes);
-app.use('/api/findings', findingRoutes);
+app.use('/api/findings', authenticate, findingRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/zap-history', zapHistoryRoutes);
 

@@ -1,4 +1,3 @@
-
 import { Router } from 'express';
 import PDFDocument from 'pdfkit';
 import pool from '../config/db.js';
@@ -340,7 +339,7 @@ router.get('/:id/dashboard', authorize('administrator', 'assessor'), async (req,
 
 // ============================================================
 // PDF REPORT
-// Contains ONLY confirmed findings.
+// Exports confirmed findings only and buffers the PDF safely.
 // ============================================================
 router.get('/:id/report', authorize('administrator', 'assessor'), async (req, res) => {
   const assessmentId = Number(req.params.id);
@@ -349,136 +348,213 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
     return res.status(400).json({ error: 'Invalid assessment ID' });
   }
 
+  const safeText = (value, max = 4000) => {
+    if (value === null || value === undefined || value === '') return 'N/A';
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    return text.slice(0, max);
+  };
+
   try {
     const [assessments] = await pool.execute(
       'SELECT * FROM assessments WHERE id = ?',
       [assessmentId]
     );
 
-    if (assessments.length === 0) {
+    if (!assessments.length) {
       return res.status(404).json({ error: 'Assessment not found' });
     }
 
     const assessment = assessments[0];
 
-    const [confirmed] = await pool.execute(
+    const [findings] = await pool.execute(
       `SELECT f.*
        FROM findings f
-       JOIN scans s ON f.scan_id = s.id
+       JOIN scans s ON s.id = f.scan_id
        WHERE s.assessment_id = ?
          AND f.status = 'confirmed'
          AND f.archived_at IS NULL
          AND s.archived_at IS NULL
-       ORDER BY FIELD(f.severity, 'critical', 'high', 'medium', 'low', 'info'), f.id ASC`,
+       ORDER BY
+         FIELD(f.severity, 'critical', 'high', 'medium', 'low', 'info'),
+         f.id ASC`,
       [assessmentId]
     );
 
-    const [scanSummary] = await pool.execute(
-      `SELECT scanner_type, status, started_at, completed_at, duration_ms, error_message
+    const [scans] = await pool.execute(
+      `SELECT scanner_type, status, started_at, completed_at,
+              duration_ms, error_message
        FROM scans
-       WHERE assessment_id = ? AND archived_at IS NULL
+       WHERE assessment_id = ?
+         AND archived_at IS NULL
        ORDER BY id`,
       [assessmentId]
     );
 
-    const [toolSummary] = await pool.execute(
-      `SELECT tr.tool_name, tr.status, tr.tool_version, tr.started_at,
-              tr.completed_at, tr.duration_ms, tr.error_message
+    const [toolRuns] = await pool.execute(
+      `SELECT tr.tool_name, tr.status, tr.tool_version,
+              tr.command_config, tr.started_at, tr.completed_at,
+              tr.duration_ms, tr.error_message
        FROM tool_runs tr
        JOIN scans s ON s.id = tr.scan_id
-       WHERE s.assessment_id = ? AND s.archived_at IS NULL
+       WHERE s.assessment_id = ?
+         AND s.archived_at IS NULL
        ORDER BY tr.id`,
       [assessmentId]
     );
+
+    // Build the PDF in memory before sending the response.
+    const pdfBuffer = await new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 48 });
+      const chunks = [];
+
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('error', reject);
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+
+      doc.fontSize(20)
+        .text('VulneraLens Security Assessment Report');
+
+      doc.moveDown();
+      doc.fontSize(12).text(`Assessment: ${safeText(assessment.name)}`);
+      doc.text(`Assessment ID: ${assessmentId}`);
+      doc.text(`Status: ${safeText(assessment.status)}`);
+      doc.text(`Created: ${safeText(assessment.created_at)}`);
+      doc.text(`Generated: ${new Date().toLocaleString()}`);
+
+      if (assessment.description) {
+        doc.moveDown(0.5);
+        doc.fontSize(10).text(`Description: ${safeText(assessment.description)}`);
+      }
+
+      doc.moveDown();
+      doc.fontSize(14).text('Scan Summary');
+      doc.moveDown(0.3);
+
+      doc.fontSize(10).text(`Total scan runs: ${scans.length}`);
+
+      if (!scans.length) {
+        doc.text('No scans recorded.');
+      }
+
+      for (const scan of scans) {
+        doc.moveDown(0.3);
+        doc.fontSize(10).text(
+          `${scan.scanner_type} — ${scan.status}`
+        );
+        doc.fontSize(9).text(
+          `Started: ${safeText(scan.started_at)} | Completed: ${safeText(scan.completed_at)} | Duration: ${scan.duration_ms ?? 'N/A'} ms`
+        );
+
+        if (scan.error_message) {
+          doc.text(`Error: ${safeText(scan.error_message, 1000)}`);
+        }
+      }
+
+      doc.moveDown();
+      doc.fontSize(14).text('Individual Tool Execution');
+      doc.moveDown(0.3);
+
+      if (!toolRuns.length) {
+        doc.fontSize(10).text('No individual tool execution records found.');
+      }
+
+      for (const tool of toolRuns) {
+        doc.fontSize(10).text(
+          `${tool.tool_name}${tool.tool_version ? ` (${tool.tool_version})` : ''} — ${tool.status}`
+        );
+
+        doc.fontSize(9).text(
+          `Started: ${safeText(tool.started_at)} | Completed: ${safeText(tool.completed_at)} | Duration: ${tool.duration_ms ?? 'N/A'} ms`
+        );
+
+        if (tool.command_config) {
+          doc.text(`Configuration: ${safeText(tool.command_config, 1000)}`);
+        }
+
+        if (tool.error_message) {
+          doc.text(`Error: ${safeText(tool.error_message, 1000)}`);
+        }
+
+        doc.moveDown(0.3);
+      }
+
+      doc.moveDown();
+      doc.fontSize(14).text('Confirmed Findings');
+      doc.moveDown(0.3);
+      doc.fontSize(10).text(`Confirmed finding count: ${findings.length}`);
+
+      if (!findings.length) {
+        doc.moveDown(0.5);
+        doc.text('No confirmed findings were recorded for this assessment.');
+      }
+
+      findings.forEach((finding, index) => {
+        doc.moveDown();
+        doc.fontSize(12).text(
+          `${index + 1}. [${String(finding.severity).toUpperCase()}] ${safeText(finding.title, 200)}`
+        );
+
+        doc.fontSize(9).text(`Category: ${safeText(finding.category)}`);
+        doc.text(`URL: ${safeText(finding.affected_url, 500)}`);
+        doc.text(`Source: ${safeText(finding.source_tool)}`);
+        doc.text(`HTTP Method: ${safeText(finding.http_method)}`);
+        doc.text(`Affected Parameter: ${safeText(finding.affected_parameter)}`);
+
+        doc.moveDown(0.2);
+        doc.fontSize(10).text('Description');
+        doc.fontSize(9).text(safeText(finding.ai_explanation || finding.description));
+
+        if (finding.evidence) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Evidence');
+          doc.fontSize(8).text(safeText(finding.evidence, 2500));
+        }
+
+        if (finding.request_evidence) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Request Evidence');
+          doc.fontSize(8).text(safeText(finding.request_evidence, 2500));
+        }
+
+        if (finding.response_evidence) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Response Evidence');
+          doc.fontSize(8).text(safeText(finding.response_evidence, 2500));
+        }
+
+        doc.moveDown(0.2);
+        doc.fontSize(10).text('Remediation');
+        doc.fontSize(9).text(
+          safeText(finding.ai_remediation || finding.remediation)
+        );
+
+        if (finding.references_text) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('References');
+          doc.fontSize(8).text(safeText(finding.references_text, 1000));
+        }
+      });
+
+      doc.end();
+    });
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="vulneralens-report-${assessmentId}.pdf"`
     );
+    res.setHeader('Content-Length', pdfBuffer.length);
 
-    const doc = new PDFDocument({ margin: 50 });
-    doc.pipe(res);
-
-    doc.fontSize(20).text('VulneraLens Security Assessment Report', { underline: true });
-    doc.moveDown(0.5);
-
-    doc.fontSize(12).text(`Assessment: ${assessment.name}`);
-
-    if (assessment.description) {
-      doc.text(`Description: ${assessment.description}`);
-    }
-
-    doc.text(`Generated: ${new Date().toISOString()}`);
-    doc.text(`Confirmed Findings: ${confirmed.length}`);
-    doc.text(`Scan runs: ${scanSummary.length}`);
-    doc.moveDown();
-
-    doc.fontSize(12).text('Tool execution summary');
-
-    scanSummary.forEach(scan => {
-      doc.fontSize(9).text(
-        `${scan.scanner_type}: ${scan.status} · ${scan.started_at || 'not started'} · ${scan.duration_ms ?? 'duration unavailable'} ms${scan.error_message ? ` · Error: ${scan.error_message}` : ''}`
-      );
-    });
-
-    doc.moveDown(0.4);
-    doc.fontSize(11).text('Individual tool runs');
-
-    toolSummary.forEach(tool => {
-      doc.fontSize(9).text(
-        `${tool.tool_name}${tool.tool_version ? ` (${tool.tool_version})` : ''}: ${tool.status} · ${tool.duration_ms ?? 'duration unavailable'} ms${tool.error_message ? ` · ${tool.error_message}` : ''}`
-      );
-    });
-
-    doc.moveDown();
-
-    if (confirmed.length === 0) {
-      doc.fontSize(11).text('No confirmed findings were recorded for this assessment.');
-    } else {
-      confirmed.forEach((f, idx) => {
-        doc.fontSize(13).text(
-          `${idx + 1}. [${String(f.severity).toUpperCase()}] ${f.title}`
-        );
-
-        doc.fontSize(10).text(
-          `Category: ${f.category} | URL: ${f.affected_url || 'N/A'}`
-        );
-
-        doc.moveDown(0.3);
-
-        doc.fontSize(10).text(
-          `Risk / Explanation: ${f.ai_explanation || f.description || 'N/A'}`
-        );
-
-        if (f.evidence) {
-          doc.moveDown(0.2);
-          doc.fontSize(9).text(
-            `Evidence: ${String(f.evidence).slice(0, 1200)}`
-          );
-        }
-
-        doc.moveDown(0.2);
-
-        doc.fontSize(10).text(
-          `Remediation: ${f.ai_remediation || f.remediation || 'N/A'}`
-        );
-
-        doc.fontSize(9).text(
-          `Source tool: ${f.source_tool || 'Not recorded'} | HTTP method: ${f.http_method || 'N/A'} | Parameter: ${f.affected_parameter || 'N/A'}`
-        );
-
-        doc.moveDown();
+    return res.end(pdfBuffer);
+  } catch (err) {
+    console.error('[PDF report generation]', err);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        error: 'Failed to generate PDF report',
+        details: err.message,
       });
     }
-
-    doc.end();
-  } catch (err) {
-    console.error('[report]', err.message);
-
-    if (!res.headersSent) {
-      return res.status(500).json({ error: 'Failed to generate PDF report' });
-    }
+    return res.end();
   }
 });
 
