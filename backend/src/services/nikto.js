@@ -1,3 +1,12 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import pool from '../config/db.js';
+import { checkTargetScope } from '../utils/validators.js';
+
+const execFileAsync = promisify(execFile);
+const EVIDENCE_DIR = path.resolve(process.cwd(), 'evidence', 'nikto');
 
 export async function runNiktoScan(scanId, targetUrl) {
   const scope = checkTargetScope(targetUrl);
@@ -158,4 +167,41 @@ export async function runNiktoScan(scanId, targetUrl) {
 
     throw err;
   }
+}
+
+function parseNiktoOutput(output) {
+  return String(output || '')
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line.startsWith('+ '))
+    .filter(line =>
+      !/^\+\s*(Target IP|Target Hostname|Target Port|Start Time|End Time|Server:)/i.test(line)
+    )
+    .filter(line =>
+      !/^\+\s*(\d+ requests:|\d+ host\(s\) tested)/i.test(line)
+    )
+    .map(line => {
+      const description = line.replace(/^\+\s*/, '').trim();
+
+      let severity = 'info';
+
+      if (/SQL injection|remote code execution|command execution/i.test(description)) {
+        severity = 'high';
+      } else if (
+        /directory indexing|directory listing|configuration information may be available remotely|backup file|sensitive file|default credential/i.test(description)
+      ) {
+        severity = 'medium';
+      } else if (
+        /outdated|deprecated|information disclosure|missing:|is not set/i.test(description)
+      ) {
+        severity = 'low';
+      }
+
+      return {
+        title: description.slice(0, 200),
+        description,
+        severity,
+        raw: line
+      };
+    });
 }

@@ -22,7 +22,7 @@ async function zapRequest(endpoint, params = {}) {
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!res.ok) {
     throw new Error(`ZAP API error ${res.status} on ${endpoint}`);
   }
@@ -176,7 +176,7 @@ export async function runZapScan(scanId, targetUrl) {
 
     // 3. Active Scan
     const ascanRes = await zapRequest('/JSON/ascan/action/scan/', { url: scope.url, recurse: 'true' });
-    await pollZapStatus('/JSON/ascan/view/status/', ascanRes.scan, 180000, zapRunId, 40, 50);
+    await pollZapStatus('/JSON/ascan/view/status/', ascanRes.scan, 600000, zapRunId, 40, 50);
     await logStage(`Active scan completed (ZAP active-scan job ${ascanRes.scan}). Importing alerts.`, 90);
 
     // 4. Import alerts as JSON evidence
