@@ -348,10 +348,26 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
     return res.status(400).json({ error: 'Invalid assessment ID' });
   }
 
+  // PDFKit's built-in Helvetica fonts use WinAnsi. Scanner output can contain
+  // Unicode punctuation, symbols, or control characters that otherwise crash
+  // PDF generation with an encoding error. Normalize unsupported characters.
   const safeText = (value, max = 4000) => {
     if (value === null || value === undefined || value === '') return 'N/A';
-    const text = typeof value === 'string' ? value : JSON.stringify(value);
-    return text.slice(0, max);
+    let text;
+    try {
+      text = typeof value === 'string' ? value : JSON.stringify(value);
+    } catch {
+      text = String(value);
+    }
+    return String(text)
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2013\u2014]/g, '-')
+      .replace(/\u2022/g, '*')
+      .replace(/\u2192/g, '->')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ')
+      .replace(/[^\u0000-\u00FF]/g, '?')
+      .slice(0, max);
   };
 
   try {
@@ -390,17 +406,25 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
       [assessmentId]
     );
 
-    const [toolRuns] = await pool.execute(
-      `SELECT tr.tool_name, tr.status, tr.tool_version,
-              tr.command_config, tr.started_at, tr.completed_at,
-              tr.duration_ms, tr.error_message
-       FROM tool_runs tr
-       JOIN scans s ON s.id = tr.scan_id
-       WHERE s.assessment_id = ?
-         AND s.archived_at IS NULL
-       ORDER BY tr.id`,
-      [assessmentId]
-    );
+    let toolRuns = [];
+    try {
+      const [rows] = await pool.execute(
+        `SELECT tr.tool_name, tr.status, tr.tool_version,
+                tr.command_config, tr.started_at, tr.completed_at,
+                tr.duration_ms, tr.error_message
+         FROM tool_runs tr
+         JOIN scans s ON s.id = tr.scan_id
+         WHERE s.assessment_id = ?
+           AND s.archived_at IS NULL
+         ORDER BY tr.id`,
+        [assessmentId]
+      );
+      toolRuns = rows;
+    } catch (toolLogError) {
+      // Tool execution logs are supplemental; a missing legacy table must not
+      // prevent exporting the confirmed findings report.
+      console.warn('[PDF report] tool_runs unavailable:', toolLogError.message);
+    }
 
     // Build the PDF in memory before sending the response.
     const pdfBuffer = await new Promise((resolve, reject) => {
@@ -503,6 +527,27 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
         doc.moveDown(0.2);
         doc.fontSize(10).text('Description');
         doc.fontSize(9).text(safeText(finding.ai_explanation || finding.description));
+
+        if (finding.ai_root_cause) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Likely Root Cause');
+          doc.fontSize(9).text(safeText(finding.ai_root_cause));
+        }
+        if (finding.ai_affected_location) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Affected Location');
+          doc.fontSize(9).text(safeText(finding.ai_affected_location, 1500));
+        }
+        if (finding.ai_triggered_fields) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Triggered Fields');
+          doc.fontSize(9).text(safeText(finding.ai_triggered_fields, 1500));
+        }
+        if (finding.ai_reproduction_steps) {
+          doc.moveDown(0.2);
+          doc.fontSize(10).text('Reproduction Guidance');
+          doc.fontSize(9).text(safeText(finding.ai_reproduction_steps, 2500));
+        }
 
         if (finding.evidence) {
           doc.moveDown(0.2);

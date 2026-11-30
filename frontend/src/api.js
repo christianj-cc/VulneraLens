@@ -73,7 +73,7 @@ export async function downloadReport(assessmentId) {
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || `Download failed (${response.status})`);
+    throw new Error([data.error, data.details].filter(Boolean).join(': ') || `Download failed (${response.status})`);
   }
 
   const blob = await response.blob();

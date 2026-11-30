@@ -5,6 +5,48 @@ import { Badge, btnCls, btnGhostCls, ErrorMsg, Field, inputCls } from './ui.jsx'
 const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 const DECISIONS = ['confirmed', 'false_positive', 'needs_retest', 'mitigated'];
 
+function parseStoredList(value) {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [String(parsed)];
+  } catch {
+    return String(value).split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+  }
+}
+
+function getDvwaModuleUrl(finding) {
+  const allowedHosts = new Set(['localhost', '127.0.0.1', 'dvwa']);
+  if (finding.affected_url) {
+    try {
+      const candidate = new URL(finding.affected_url);
+      if (['http:', 'https:'].includes(candidate.protocol) && allowedHosts.has(candidate.hostname.toLowerCase())) {
+        if (candidate.hostname.toLowerCase() === 'dvwa') {
+          return `http://localhost:8080${candidate.pathname}${candidate.search}${candidate.hash}`;
+        }
+        return candidate.toString();
+      }
+    } catch {
+      // The affected location may be a host:port or a path, so use the known local DVWA base below.
+    }
+  }
+  const text = `${finding.title || ''} ${finding.category || ''}`.toLowerCase();
+  const modulePath =
+    /sql.?injection|sqli/.test(text) ? '/vulnerabilities/sqli/' :
+    /reflected.?xss/.test(text) ? '/vulnerabilities/xss_r/' :
+    /stored.?xss/.test(text) ? '/vulnerabilities/xss_s/' :
+    /xss|cross.?site/.test(text) ? '/vulnerabilities/xss_r/' :
+    /command.?injection/.test(text) ? '/vulnerabilities/exec/' :
+    /file.?inclusion|lfi|rfi/.test(text) ? '/vulnerabilities/fi/' :
+    /file.?upload/.test(text) ? '/vulnerabilities/upload/' :
+    /csrf/.test(text) ? '/vulnerabilities/csrf/' :
+    /brute.?force|login/.test(text) ? '/vulnerabilities/brute/' :
+    /weak.?session|session.?id/.test(text) ? '/vulnerabilities/weak_id/' :
+    '';
+  return modulePath ? `http://localhost:8080${modulePath}` : '';
+}
+
 export default function AssessmentDetail({ assessment, section = 'dashboard' }) {
   const id = assessment.id;
   const [targets, setTargets] = useState([]);
@@ -224,10 +266,10 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
       <div className="border border-line p-3 text-sm"><b>Configured DVWA target:</b> {targets[0]?.target_url || 'Loading target…'} <span className="ml-2">{targetStatus?.status==='reachable'?'Reachable':targetStatus?.status==='unreachable'?'Unreachable':'Checking…'}</span>{targetStatus?.http_status&&<span> · HTTP {targetStatus.http_status}</span>}{targetStatus?.error&&<p className="text-amber-700">{targetStatus.error}</p>}</div>
       {targets.length === 0 && <p className="text-sm text-ink/60">The configured DVWA target is not linked. Reopen or recreate the assessment after checking DVWA configuration.</p>}
       <form onSubmit={add} className="flex flex-wrap items-end gap-3">
-        <select className={`${inputCls} !w-auto`} value={targetId} onChange={(e) => setTargetId(e.target.value)} required>
-          <option value="">Select target…</option>
-          {targets.map((t) => <option key={t.id} value={t.id}>{t.target_url}</option>)}
-        </select>
+        <div className="min-w-64 border border-line bg-surface px-3 py-2 text-sm">
+          <span className="block text-xs text-ink/60">Fixed assessment target</span>
+          <strong className="font-mono">{targets[0]?.target_url || 'DVWA target not configured'}</strong>
+        </div>
         <select className={`${inputCls} !w-auto`} value={scanner} onChange={(e) => setScanner(e.target.value)}><option value="nmap_dns">Nmap + DNS Enumeration</option><option value="zap">OWASP ZAP</option><option value="nikto">Nikto Web Server Checks</option></select>
         <button className={btnGhostCls} disabled={targets.length === 0}>
           Start scan
@@ -405,7 +447,7 @@ function Findings({ scans, findings, reload, setError }) {
           {f.affected_url && <p className="mt-1 font-mono text-xs">{f.affected_url}</p>}
           {f.description && <p className="mt-1">{f.description}</p>}
           {f.evidence && <p className="mt-1 text-ink/70"><b>Evidence:</b> {f.evidence}</p>}
-          {recreating === f.id && <div className="mt-3 border-t border-line pt-3 space-y-2"><h3 className="font-semibold">Vulnerability reproduction guide (DVWA only)</h3><p className="text-sm">Only perform these steps against the configured local DVWA target. This walkthrough uses the captured scan data and avoids inventing a payload when none was recorded.</p><ol className="list-decimal pl-5 text-sm space-y-1"><li>Open the DVWA target listed in this assessment and sign in using the configured test account.</li><li>Navigate to the affected page or endpoint: <code className="break-all">{f.affected_url || 'No affected URL captured'}</code></li><li>Review the request method: <code>{f.http_method || 'Not recorded'}</code>, and the parameter/field: <code>{f.affected_parameter || 'Not recorded'}</code>.</li><li>Inspect the captured payload or input: <code className="break-all">{f.payload || 'No payload recorded; use scan evidence to identify the triggering input before testing.'}</code>.</li><li>Compare the response with expected secure behavior. Captured response: <code className="break-all">{f.response_evidence || 'No response-specific evidence recorded.'}</code></li></ol><div className="text-sm space-y-1"><p><b>Why this finding was raised:</b> {f.description || f.ai_explanation || 'The scanner detected a behavior requiring manual verification.'}</p><p><b>Evidence:</b> {f.evidence || f.request_evidence || 'No raw evidence was saved.'}</p><p><b>Fix and retest:</b> {f.ai_remediation || f.remediation || 'Apply the appropriate server-side validation or configuration fix, then rerun the same scan and verify that the alert is no longer present.'}</p></div></div>}
+          {recreating === f.id && <div className="mt-3 border-t border-line pt-3 space-y-2"><h3 className="font-semibold">Vulnerability reproduction guide (DVWA only)</h3><p className="text-sm">Use only the authorized local DVWA instance. The guide uses captured scanner evidence; it does not invent missing payloads.</p>{getDvwaModuleUrl(f) && <a className="inline-flex border border-line px-3 py-2 text-sm font-semibold text-accent hover:bg-surface" href={getDvwaModuleUrl(f)} target="_blank" rel="noopener noreferrer">Open affected DVWA page ↗</a>}<ol className="list-decimal pl-5 text-sm space-y-1"><li>Open the configured DVWA instance and sign in with the authorized test account.</li><li>Open the affected module or endpoint: <code className="break-all">{f.affected_url || 'No affected URL captured'}</code></li><li>Use the recorded request method: <code>{f.http_method || 'Not recorded'}</code>.</li><li>Inspect the field or parameter: <code>{f.affected_parameter || 'Not recorded'}</code>.</li><li>Review the exact captured input: <code className="break-all">{f.payload || 'No payload recorded. Inspect the saved request evidence before attempting reproduction.'}</code></li><li>Compare the response with the expected secure behavior and save the verification result.</li></ol><div className="text-sm space-y-1"><p><b>Why this finding was raised:</b> {f.description || f.ai_explanation || 'The scanner detected behavior requiring manual verification.'}</p><p><b>Request evidence:</b> {f.request_evidence || 'Not captured'}</p><p><b>Response evidence:</b> {f.response_evidence || 'Not captured'}</p><p><b>Raw evidence:</b> {f.evidence || 'Not recorded'}</p><p><b>Fix and retest:</b> {f.ai_remediation || f.remediation || 'Apply the appropriate fix, then rerun the same scan and verify the alert is resolved.'}</p></div></div>}
           {f.remediation && <p className="mt-1 text-ink/70"><b>Remediation:</b> {f.remediation}</p>}
           {analyzing === f.id && (
             <p className="mt-2 border border-line bg-surface px-3 py-2 text-xs">AI is analyzing this finding…</p>
@@ -449,6 +491,16 @@ function AiPanel({ finding: f, notes = [] }) {
           <p className="field-kicker">AI explanation</p>
           <p className="mt-0.5">{f.ai_explanation}</p>
         </div>
+
+        {f.ai_root_cause && <div><p className="field-kicker">Likely root cause</p><p className="mt-0.5">{f.ai_root_cause}</p></div>}
+        <div>
+          <p className="field-kicker">Affected location and triggered fields</p>
+          <p className="mt-0.5">{f.ai_affected_location || f.affected_url || 'Location not established from evidence'}</p>
+          {parseStoredList(f.ai_triggered_fields).length > 0
+            ? <ul className="mt-1 list-disc pl-5 text-sm">{parseStoredList(f.ai_triggered_fields).map((field, i) => <li key={i}>{field}</li>)}</ul>
+            : <p className="text-sm text-ink/60">No specific triggered field was established.</p>}
+        </div>
+        {parseStoredList(f.ai_reproduction_steps).length > 0 && <div><p className="field-kicker">AI reproduction guidance</p><ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">{parseStoredList(f.ai_reproduction_steps).map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
 
         <div className="severity-comparison">
           <span className="field-kicker">Severity comparison</span>

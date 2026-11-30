@@ -23,14 +23,10 @@ CREATE TABLE IF NOT EXISTS assessments (
 
 CREATE TABLE IF NOT EXISTS targets (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  assessment_id INT NOT NULL,
   target_url VARCHAR(500) NOT NULL,
   target_type ENUM('web_app', 'api', 'network', 'host') NOT NULL DEFAULT 'web_app',
   authorized BOOLEAN NOT NULL DEFAULT FALSE,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_targets_assessment
-    FOREIGN KEY (assessment_id) REFERENCES assessments(id)
-    ON DELETE CASCADE
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 
@@ -142,7 +138,7 @@ ALTER TABLE findings
 -- VulneraLens revision: archival, traceability, and tool execution metadata.
 ALTER TABLE assessments ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP NULL DEFAULT NULL;
 ALTER TABLE assessments ADD COLUMN IF NOT EXISTS status_before_archive VARCHAR(32) NULL;
-ALTER TABLE targets MODIFY assessment_id INT NULL;
+ALTER TABLE targets ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP NULL DEFAULT NULL;
 ALTER TABLE targets ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP NULL DEFAULT NULL;
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP NULL DEFAULT NULL;
 ALTER TABLE scans ADD COLUMN IF NOT EXISTS tool_version VARCHAR(100) NULL;
@@ -181,3 +177,11 @@ CREATE TABLE IF NOT EXISTS tool_runs (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_tool_runs_scan FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE RESTRICT
 );
+
+
+-- Extended evidence-led AI analysis fields (safe to apply repeatedly on MariaDB).
+ALTER TABLE findings
+  ADD COLUMN IF NOT EXISTS ai_root_cause TEXT NULL,
+  ADD COLUMN IF NOT EXISTS ai_triggered_fields TEXT NULL,
+  ADD COLUMN IF NOT EXISTS ai_affected_location TEXT NULL,
+  ADD COLUMN IF NOT EXISTS ai_reproduction_steps TEXT NULL;

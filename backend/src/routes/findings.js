@@ -153,12 +153,15 @@ router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, 
 
   try {
     const [rows] = await pool.execute(
-      'SELECT * FROM findings WHERE id = ? AND archived_at IS NULL',
+      'SELECT * FROM findings WHERE id = ? LIMIT 1',
       [findingId]
     );
 
     if (!rows.length) {
-      return res.status(404).json({ error: 'Finding not found' });
+      return res.status(404).json({ error: `Finding #${findingId} does not exist. Refresh the Findings list and try again.` });
+    }
+    if (rows[0].archived_at) {
+      return res.status(410).json({ error: `Finding #${findingId} is archived. Restore it before running AI analysis.` });
     }
 
     const analysis = await analyzeFinding(rows[0]);
@@ -167,14 +170,22 @@ router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, 
     await pool.execute(
       `UPDATE findings
        SET ai_explanation = ?,
+           ai_root_cause = ?,
+           ai_triggered_fields = ?,
+           ai_affected_location = ?,
+           ai_reproduction_steps = ?,
            ai_severity = ?,
            ai_confidence = ?,
            ai_remediation = ?,
            ai_model = ?,
            ai_analyzed_at = NOW()
-       WHERE id = ?`,
+       WHERE id = ? AND archived_at IS NULL`,
       [
         result.explanation,
+        result.root_cause || null,
+        JSON.stringify(result.triggered_fields || []),
+        result.affected_location || null,
+        JSON.stringify(result.reproduction_steps || []),
         result.severity,
         result.confidence,
         result.remediation,

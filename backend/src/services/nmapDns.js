@@ -58,15 +58,31 @@ export async function runNmapDnsScan(scanId, targetUrl) {
     throw new Error(scope.error);
   }
 
-  await pool.execute(
-    `UPDATE scans SET status = 'running', started_at = NOW() WHERE id = ?`,
-    [scanId]
-  );
+   const runStarted = Date.now();
+  let dnsRunId = null;
+  let nmapRunId = null;
 
-  const runStarted = Date.now();
-  const [dnsRun] = await pool.execute(`INSERT INTO tool_runs (scan_id, tool_name, command_config, status, started_at) VALUES (?, 'DNS Enumeration', 'node dns.lookup (all addresses)', 'running', NOW())`, [scanId]);
-  const [nmapRun] = await pool.execute(`INSERT INTO tool_runs (scan_id, tool_name, command_config, status, started_at) VALUES (?, 'Nmap', 'nmap -sV -T4 --top-ports 100 -oX <evidence.xml> <DVWA host>', 'pending', NULL)`, [scanId]);
   try {
+    await pool.execute(
+      `UPDATE scans SET status = 'running', started_at = NOW() WHERE id = ?`,
+      [scanId]
+    );
+
+    const [dnsRun] = await pool.execute(
+      `INSERT INTO tool_runs
+       (scan_id, tool_name, command_config, status, started_at)
+       VALUES (?, 'DNS Enumeration', 'node dns.lookup (all addresses)', 'running', NOW())`,
+      [scanId]
+    );
+    dnsRunId = dnsRun.insertId;
+
+    const [nmapRun] = await pool.execute(
+      `INSERT INTO tool_runs
+       (scan_id, tool_name, command_config, status, started_at)
+       VALUES (?, 'Nmap', 'nmap -sV -T4 --top-ports 100 -oX <evidence.xml> <DVWA host>', 'pending', NULL)`,
+      [scanId]
+    );
+    nmapRunId = nmapRun.insertId;
     await fs.mkdir(EVIDENCE_DIR, { recursive: true });
     const xmlPath = path.join(EVIDENCE_DIR, `scan-${scanId}.xml`);
 
@@ -130,7 +146,19 @@ export async function runNmapDnsScan(scanId, targetUrl) {
       `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW(), duration_ms=? WHERE id = ?`,
       [msg, Date.now()-runStarted, scanId]
     );
-    await pool.execute(`UPDATE tool_runs SET status='failed', completed_at=NOW(), duration_ms=?, error_message=?, stderr_text=? WHERE id IN (?, ?) AND status IN ('running','pending')`, [Date.now()-runStarted, msg, msg, dnsRun.insertId, nmapRun.insertId]);
+    if (dnsRunId || nmapRunId) {
+      await pool.execute(
+        `UPDATE tool_runs
+         SET status='failed',
+             completed_at=NOW(),
+             duration_ms=?,
+             error_message=?,
+             stderr_text=?
+         WHERE id IN (?, ?)
+           AND status IN ('running', 'pending')`,
+        [Date.now() - runStarted, msg, msg, dnsRunId || 0, nmapRunId || 0]
+      );
+    }
     throw err;
   }
 }

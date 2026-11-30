@@ -42,10 +42,12 @@ async function initDb() {
     await connection.query(sql);
     console.log(`OK: all tables initialized in "${database}".`);
   } catch (err) {
-    console.error(`FAILED: ${err.code || err.message}`);
-    console.error('Is MySQL running in the XAMPP Control Panel? Check backend/.env values.');
-    process.exitCode = 1;
-  } finally {
+  console.error('DATABASE INITIALIZATION FAILED');
+  console.error('Code:', err.code);
+  console.error('Message:', err.sqlMessage || err.message);
+  console.error('SQL:', err.sql || 'Not available');
+  process.exitCode = 1;
+} finally {
     if (connection) await connection.end();
   }
 }

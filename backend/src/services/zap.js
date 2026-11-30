@@ -81,7 +81,12 @@ async function pollZapStatus(endpoint, scanKey, timeoutMs = 180000, toolRunId = 
   while (Date.now() - start < timeoutMs) {
     const data = await zapRequest(endpoint, { scanId: scanKey });
     const pct = Number(data.status ?? 0);
-    if (toolRunId !== null) await pool.execute('UPDATE tool_runs SET progress_pct=? WHERE id=?', [Math.max(0, Math.min(100, Math.round(offset + pct * scale / 100))), toolRunId]);
+    if (toolRunId !== null) {
+      await pool.execute(
+        'UPDATE tool_runs SET progress_pct=? WHERE id=?',
+        [Math.max(0, Math.min(100, Math.round(offset + pct * scale / 100))), toolRunId]
+      );
+    }
     if (pct >= 100) return;
     await new Promise((r) => setTimeout(r, 2000));
   }
@@ -101,19 +106,54 @@ export async function runZapScan(scanId, targetUrl) {
     throw new Error(scope.error);
   }
 
-  await pool.execute(
-    `UPDATE scans SET status = 'running', started_at = NOW() WHERE id = ?`,
-    [scanId]
-  );
-
   const zapStarted = Date.now();
-  const [zapRun] = await pool.execute(`INSERT INTO tool_runs (scan_id, tool_name, command_config, status, started_at) VALUES (?, 'OWASP ZAP', 'Authenticated spider followed by configured active scan via ZAP API', 'running', NOW())`, [scanId]);
+  let zapRunId = null;
+  const workflow = [];
+
   try {
+    await pool.execute(
+      `UPDATE scans SET status = 'running', started_at = NOW() WHERE id = ?`,
+      [scanId]
+    );
+
+    const [zapRun] = await pool.execute(
+      `INSERT INTO tool_runs
+       (scan_id, tool_name, command_config, status, started_at)
+       VALUES (?, 'OWASP ZAP', ?, 'running', NOW())`,
+      [
+        scanId,
+        `Target: ${scope.url}; workflow: DVWA authentication attempt -> spider -> active scan -> alert export`,
+      ]
+    );
+
+    zapRunId = zapRun.insertId;
+
+    const logStage = async (message, progress) => {
+      workflow.push(message);
+      await pool.execute(
+        'UPDATE tool_runs SET stdout_text=?, progress_pct=? WHERE id=?',
+        [workflow.join('\n'), progress, zapRunId]
+      );
+      await pool.execute(
+        'UPDATE scans SET progress_pct=? WHERE id=?',
+        [progress, scanId]
+      );
+    };
+
+    await logStage('Connecting to the ZAP API and checking tool version.', 5);
     const versionInfo = await zapRequest('/JSON/core/view/version/').catch(() => null);
-    if (versionInfo?.version) await pool.execute(`UPDATE tool_runs SET tool_version=? WHERE id=?`, [String(versionInfo.version).slice(0,100), zapRun.insertId]);
+    if (versionInfo?.version) {
+      await pool.execute(
+        'UPDATE tool_runs SET tool_version=? WHERE id=?',
+        [String(versionInfo.version).slice(0, 100), zapRunId]
+      );
+    }
+
     // 1. Authenticate to DVWA and configure ZAP replacer rule for session cookie
+    await logStage('Attempting DVWA test-account authentication and configuring a session-cookie replacer. Credentials and cookie values are not written to logs.', 10);
     const cookieHeader = await authenticateDvwa(scope.url).catch(() => null);
     if (cookieHeader) {
+      await logStage('A DVWA session cookie was obtained and configured in ZAP. The cookie value is intentionally not logged.', 15);
       await zapRequest('/JSON/replacer/action/removeRule/', { description: 'DVWA_Auth_Cookie' }).catch(() => {});
       await zapRequest('/JSON/replacer/action/addRule/', {
         description: 'DVWA_Auth_Cookie',
@@ -124,20 +164,25 @@ export async function runZapScan(scanId, targetUrl) {
         replacement: cookieHeader,
         initiators: '',
       });
+    } else {
+      await logStage('DVWA authentication could not be confirmed; ZAP may only see unauthenticated pages. Review the ZAP context/session configuration.', 15);
     }
 
     // 2. Spider
+    await logStage('Starting recursive spider crawl of the configured DVWA URL.', 20);
     const spiderRes = await zapRequest('/JSON/spider/action/scan/', { url: scope.url, recurse: 'true' });
-    await pool.execute(`UPDATE tool_runs SET command_config=? WHERE id=?`, [`ZAP authenticated spider (${scope.url}) followed by active scan`, zapRun.insertId]);
-    await pollZapStatus('/JSON/spider/view/status/', spiderRes.scan, 180000, zapRun.insertId, 0, 40);
+    await pollZapStatus('/JSON/spider/view/status/', spiderRes.scan, 180000, zapRunId, 20, 20);
+    await logStage(`Spider crawl completed (ZAP spider job ${spiderRes.scan}). Starting active scan.`, 40);
 
     // 3. Active Scan
     const ascanRes = await zapRequest('/JSON/ascan/action/scan/', { url: scope.url, recurse: 'true' });
-    await pollZapStatus('/JSON/ascan/view/status/', ascanRes.scan, 180000, zapRun.insertId, 40, 55);
+    await pollZapStatus('/JSON/ascan/view/status/', ascanRes.scan, 180000, zapRunId, 40, 50);
+    await logStage(`Active scan completed (ZAP active-scan job ${ascanRes.scan}). Importing alerts.`, 90);
 
     // 4. Import alerts as JSON evidence
     const alertsRes = await zapRequest('/JSON/core/view/alerts/', { baseurl: scope.url });
     const alerts = alertsRes.alerts || [];
+    await logStage(`Alert export completed. Retrieved ${alerts.length} alerts from the configured DVWA base URL.`, 95);
 
     await fs.mkdir(EVIDENCE_DIR, { recursive: true });
     const jsonPath = path.join(EVIDENCE_DIR, `scan-${scanId}.json`);
@@ -180,22 +225,57 @@ export async function runZapScan(scanId, targetUrl) {
       );
     }
 
-    await pool.execute(`UPDATE tool_runs SET status='completed', completed_at=NOW(), duration_ms=?, progress_pct=100, stdout_text=?, parsed_results=?, exit_code=0 WHERE id=?`, [Date.now()-zapStarted, `Spider scan ${spiderRes.scan} and active scan ${ascanRes.scan} completed. Imported ${alerts.length} alerts.`, JSON.stringify({ spider_scan_id: spiderRes.scan, active_scan_id: ascanRes.scan, alerts }), zapRun.insertId]);
+    await pool.execute(
+      `UPDATE tool_runs SET status='completed', completed_at=NOW(), duration_ms=?, progress_pct=100, stdout_text=?, parsed_results=?, exit_code=0 WHERE id=?`,
+      [
+        Date.now() - zapStarted,
+        [...workflow, `Completed. Spider job ${spiderRes.scan}; active-scan job ${ascanRes.scan}; imported ${alerts.length} alerts.`].join('\n'),
+        JSON.stringify({ spider_scan_id: spiderRes.scan, active_scan_id: ascanRes.scan, alerts }),
+        zapRunId,
+      ]
+    );
     await pool.execute(
       `UPDATE scans SET status = 'completed', evidence_path = ?, completed_at = NOW(), duration_ms=?, progress_pct=100, stdout_text=?, exit_code=0 WHERE id = ?`,
-      [jsonPath, Date.now()-zapStarted, `Spider scan ${spiderRes.scan} and active scan ${ascanRes.scan} completed. Imported ${alerts.length} alerts.`, scanId]
+      [
+        jsonPath,
+        Date.now() - zapStarted,
+        `Spider scan ${spiderRes.scan} and active scan ${ascanRes.scan} completed. Imported ${alerts.length} alerts.`,
+        scanId,
+      ]
     );
 
     return { jsonPath, alertCount: alerts.length };
   } catch (err) {
-    await pool.execute(`UPDATE tool_runs SET status='failed', completed_at=NOW(), duration_ms=?, error_message=?, stderr_text=? WHERE id=?`, [Date.now()-zapStarted, err.message, err.message, zapRun.insertId]);
+    const msg = String(err?.message || err || 'ZAP scan failed');
+
+    if (zapRunId !== null) {
+      await pool.execute(
+        `UPDATE tool_runs
+         SET status='failed',
+             completed_at=NOW(),
+             duration_ms=?,
+             error_message=?,
+             stderr_text=?
+         WHERE id=? AND status IN ('running', 'pending')`,
+        [Date.now() - zapStarted, msg, msg, zapRunId]
+      );
+    }
+
     await pool.execute(
-      `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW(), duration_ms=?, stderr_text=? WHERE id = ?`,
-      [err.message, Date.now()-zapStarted, err.message, scanId]
+      `UPDATE scans
+       SET status='failed',
+           error_message=?,
+           completed_at=NOW(),
+           duration_ms=?,
+           stderr_text=?
+       WHERE id=?`,
+      [msg, Date.now() - zapStarted, msg, scanId]
     );
+
     throw err;
   }
 }
+
 /**
  * Retrieve HTTP traffic history recorded by ZAP.
  */
