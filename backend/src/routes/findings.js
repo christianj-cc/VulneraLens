@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
-import { isPositiveInt } from '../utils/validators.js';
+import { isPositiveInt, checkTargetScope } from '../utils/validators.js';
 import { analyzeFinding } from '../services/ai.js';
 
 const router = Router();
@@ -97,12 +97,36 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
 
   try {
     const [scanRows] = await pool.execute(
-      'SELECT id FROM scans WHERE id = ?',
+      `SELECT s.id, s.archived_at AS scan_archived_at, a.archived_at AS assessment_archived_at, t.target_url
+       FROM scans s
+       JOIN assessments a ON a.id = s.assessment_id
+       JOIN targets t ON t.id = s.target_id
+       WHERE s.id = ?`,
       [scanId]
     );
 
     if (!scanRows.length) {
       return res.status(404).json({ error: 'Scan not found' });
+    }
+    if (scanRows[0].scan_archived_at || scanRows[0].assessment_archived_at) {
+      return res.status(403).json({ error: 'Cannot add findings to an archived scan or assessment' });
+    }
+
+    let resolvedUrl = affected_url ? String(affected_url).trim() : null;
+    if (resolvedUrl) {
+      if (resolvedUrl.startsWith('/')) {
+        try {
+          resolvedUrl = new URL(resolvedUrl, scanRows[0].target_url).toString();
+        } catch {
+          return res.status(400).json({ error: 'Invalid relative affected_url path' });
+        }
+      } else {
+        const scope = checkTargetScope(resolvedUrl);
+        if (!scope.ok) {
+          return res.status(403).json({ error: `Affected URL is outside allowed scope: ${scope.error}` });
+        }
+        resolvedUrl = scope.url;
+      }
     }
 
     const [insert] = await pool.execute(
@@ -118,7 +142,7 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
         title.trim(),
         description || null,
         severity,
-        affected_url || null,
+        resolvedUrl,
         evidence || null,
         remediation || null,
         http_method || null,
@@ -170,6 +194,7 @@ router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, 
     await pool.execute(
       `UPDATE findings
        SET ai_explanation = ?,
+           ai_classification = ?,
            ai_root_cause = ?,
            ai_triggered_fields = ?,
            ai_affected_location = ?,
@@ -182,6 +207,7 @@ router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, 
        WHERE id = ? AND archived_at IS NULL`,
       [
         result.explanation,
+        result.classification || null,
         result.root_cause || null,
         JSON.stringify(result.triggered_fields || []),
         result.affected_location || null,
@@ -325,6 +351,40 @@ router.post('/:id/reviews', authorize('administrator', 'assessor'), async (req, 
     return res.status(500).json({ error: 'Failed to submit review' });
   } finally {
     if (connection) connection.release();
+  }
+});
+
+// POST /api/findings/:id/archive
+router.post('/:id/archive', authorize('administrator', 'assessor'), async (req, res) => {
+  const findingId = Number(req.params.id);
+  if (!isPositiveInt(findingId)) return res.status(400).json({ error: 'Invalid finding ID' });
+  try {
+    const [result] = await pool.execute(
+      'UPDATE findings SET archived_at = NOW() WHERE id = ? AND archived_at IS NULL',
+      [findingId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ error: 'Finding not found or already archived' });
+    return res.json({ message: 'Finding archived; review and AI history retained' });
+  } catch (err) {
+    console.error('[archive finding]', err.message);
+    return res.status(500).json({ error: 'Failed to archive finding' });
+  }
+});
+
+// POST /api/findings/:id/restore
+router.post('/:id/restore', authorize('administrator', 'assessor'), async (req, res) => {
+  const findingId = Number(req.params.id);
+  if (!isPositiveInt(findingId)) return res.status(400).json({ error: 'Invalid finding ID' });
+  try {
+    const [result] = await pool.execute(
+      'UPDATE findings SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL',
+      [findingId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ error: 'Archived finding not found' });
+    return res.json({ message: 'Finding restored' });
+  } catch (err) {
+    console.error('[restore finding]', err.message);
+    return res.status(500).json({ error: 'Failed to restore finding' });
   }
 });
 

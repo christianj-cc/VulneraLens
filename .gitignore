@@ -19,3 +19,9 @@ npm-debug.log*
 !.vscode/extensions.json
 .DS_Store
 Thumbs.db
+
+# Generated scan evidence and reports
+/backend/evidence/
+
+# Local database backups
+/vulneralens_db.sql

@@ -269,4 +269,124 @@ function Summary({ label, value, detail }) {
   );
 }
 
-function ScanActivity({scans}){const [expanded,setExpanded]=useState(null),[details,setDetails]=useState({}),[error,setError]=useState('');async function load(id){try{const data=await api(`/scans/${id}/details`);setDetails(prev=>({...prev,[id]:data}));setError('')}catch(e){setError(e.message)}}async function toggle(id){if(expanded===id){setExpanded(null);return}setExpanded(id);await load(id)}useEffect(()=>{if(!expanded||!scans.some(s=>s.id===expanded&&['queued','running'].includes(s.status)))return;const timer=window.setInterval(()=>load(expanded),3000);return()=>window.clearInterval(timer)},[expanded,scans]);return <section className="panel"><div className="panel-heading"><div><h2>Scan Activity</h2><p>Live scan statuses with per-tool logs and raw output.</p></div><span className="record-count">{scans.length} scan runs</span></div><div className="table-wrap"><table className="data-table"><thead><tr><th>Scan</th><th>Target</th><th>Status</th><th>Timing</th></tr></thead><tbody>{scans.slice(0,10).map(scan=><tr key={scan.id}><td className="primary-cell">#{scan.id} · {scan.scanner_type}<button className="text-button block" onClick={()=>toggle(scan.id)}>{expanded===scan.id?'Hide details':'Details'}</button></td><td className="break-all">{scan.target_url}</td><td><Badge value={scan.status}/></td><td>{scan.started_at?new Date(scan.started_at).toLocaleString():'Not started'}{scan.duration_ms!=null&&<small className="block">{scan.duration_ms} ms</small>}</td></tr>)}</tbody></table></div>{expanded&&<div className="border-t border-line p-3 text-sm space-y-2"><strong>Execution details for Scan #{expanded}</strong>{error&&<p className="text-red-600">{error}</p>}{details[expanded]?.tool_runs?.map(run=><div className="border border-line p-2 space-y-1" key={run.id}><div className="flex gap-2"><b>{run.tool_name}</b><Badge value={run.status}/></div><p>Version: {run.tool_version||'Not recorded'} · Duration: {run.duration_ms??'—'} ms</p><p>Progress: {run.progress_pct??0}% · Config: {run.command_config||'Not recorded'}</p>{run.error_message&&<p className="text-red-600">{run.error_message}</p>}{run.stdout_text&&<details><summary>Output</summary><pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.stdout_text}</pre></details>}{run.stderr_text&&<details><summary>Error output</summary><pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.stderr_text}</pre></details>}{run.parsed_results&&<details><summary>Parsed results</summary><pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.parsed_results}</pre></details>}</div>)}</div>}</section>}
+function ScanActivity({ scans }) {
+  const [expanded, setExpanded] = useState(null);
+  const [details, setDetails] = useState({});
+  const [error, setError] = useState('');
+
+  async function load(id) {
+    try {
+      const data = await api(`/scans/${id}/details`);
+      setDetails((prev) => ({ ...prev, [id]: data }));
+      setError('');
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  async function toggle(id) {
+    if (expanded === id) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(id);
+    await load(id);
+  }
+
+  useEffect(() => {
+    if (!expanded || !scans.some((s) => s.id === expanded && ['queued', 'running'].includes(s.status))) {
+      return;
+    }
+    const timer = window.setInterval(() => load(expanded), 3000);
+    return () => window.clearInterval(timer);
+  }, [expanded, scans]);
+
+  return (
+    <section className="panel">
+      <div className="panel-heading">
+        <div>
+          <h2>Scan Activity</h2>
+          <p>Live scan statuses with per-tool logs and raw output.</p>
+        </div>
+        <span className="record-count">{scans.length} scan runs</span>
+      </div>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Scan</th>
+              <th>Target</th>
+              <th>Status</th>
+              <th>Timing</th>
+            </tr>
+          </thead>
+          <tbody>
+            {scans.slice(0, 10).map((scan) => (
+              <tr key={scan.id}>
+                <td className="primary-cell">
+                  #{scan.id} · {scan.scanner_type}
+                  <button className="text-button block" onClick={() => toggle(scan.id)}>
+                    {expanded === scan.id ? 'Hide details' : 'Details'}
+                  </button>
+                </td>
+                <td className="break-all font-mono text-xs">{scan.target_url}</td>
+                <td>
+                  <Badge value={scan.status} />
+                  {['queued', 'running'].includes(scan.status) && (
+                    <span className="ml-2 text-xs text-ink/60">{scan.progress_pct ?? 0}%</span>
+                  )}
+                </td>
+                <td>
+                  {scan.started_at ? new Date(scan.started_at).toLocaleString() : 'Not started'}
+                  {scan.duration_ms != null && (
+                    <small className="block">{(scan.duration_ms / 1000).toFixed(1)}s</small>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {!scans.length && (
+              <tr>
+                <td colSpan="4" className="empty-cell">No scan runs recorded yet.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {expanded && (
+        <div className="border-t border-line p-3 text-sm space-y-2">
+          <strong>Execution details for Scan #{expanded}</strong>
+          {error && <p className="text-red-600">{error}</p>}
+          {details[expanded]?.tool_runs?.map((run) => (
+            <div className="border border-line p-2 space-y-1 text-xs" key={run.id}>
+              <div className="flex gap-2 items-center">
+                <b>{run.tool_name}</b>
+                <Badge value={run.status} />
+              </div>
+              <p>Version: {run.tool_version || 'Not recorded'} · Duration: {run.duration_ms ?? '—'} ms</p>
+              <p>Progress: {run.progress_pct ?? 0}% · Config: {run.command_config || 'Not recorded'}</p>
+              {run.error_message && <p className="text-red-600">{run.error_message}</p>}
+              {run.stdout_text && (
+                <details>
+                  <summary>Output</summary>
+                  <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.stdout_text}</pre>
+                </details>
+              )}
+              {run.stderr_text && (
+                <details>
+                  <summary>Error output</summary>
+                  <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.stderr_text}</pre>
+                </details>
+              )}
+              {run.parsed_results && (
+                <details>
+                  <summary>Parsed results</summary>
+                  <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{run.parsed_results}</pre>
+                </details>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

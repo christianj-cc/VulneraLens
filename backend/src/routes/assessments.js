@@ -1,8 +1,12 @@
 import { Router } from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import PDFDocument from 'pdfkit';
 import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { isPositiveInt } from '../utils/validators.js';
+
+const REPORTS_DIR = path.resolve(process.cwd(), 'evidence', 'reports');
 
 const router = Router();
 const VALID_STATUSES = ['draft', 'in_progress', 'completed'];
@@ -165,6 +169,9 @@ router.put('/:id', authorize('administrator', 'assessor'), async (req, res) => {
     if (existing.length === 0) {
       return res.status(404).json({ error: 'Assessment not found' });
     }
+    if (existing[0].archived_at) {
+      return res.status(403).json({ error: 'Archived assessments cannot be edited. Restore the assessment first.' });
+    }
 
     const updatedName = name !== undefined ? name.trim() : existing[0].name;
     const updatedDescription = description !== undefined ? description : existing[0].description;
@@ -272,6 +279,8 @@ router.get('/:id/dashboard', authorize('administrator', 'assessor'), async (req,
        FROM findings f
        JOIN scans s ON f.scan_id = s.id
        WHERE s.assessment_id = ?
+         AND f.archived_at IS NULL
+         AND s.archived_at IS NULL
        GROUP BY f.severity`,
       [assessmentId]
     );
@@ -281,6 +290,8 @@ router.get('/:id/dashboard', authorize('administrator', 'assessor'), async (req,
        FROM findings f
        JOIN scans s ON f.scan_id = s.id
        WHERE s.assessment_id = ?
+         AND f.archived_at IS NULL
+         AND s.archived_at IS NULL
        GROUP BY f.category
        ORDER BY count DESC`,
       [assessmentId]
@@ -291,6 +302,8 @@ router.get('/:id/dashboard', authorize('administrator', 'assessor'), async (req,
        FROM findings f
        JOIN scans s ON f.scan_id = s.id
        WHERE s.assessment_id = ?
+         AND f.archived_at IS NULL
+         AND s.archived_at IS NULL
        GROUP BY f.status`,
       [assessmentId]
     );
@@ -382,6 +395,14 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
 
     const assessment = assessments[0];
 
+    const [targets] = await pool.execute(
+      `SELECT t.target_url, t.target_type, t.authorized
+       FROM targets t
+       JOIN assessment_targets at ON at.target_id = t.id
+       WHERE at.assessment_id = ? AND t.archived_at IS NULL`,
+      [assessmentId]
+    );
+
     const [findings] = await pool.execute(
       `SELECT f.*
        FROM findings f
@@ -395,6 +416,35 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
          f.id ASC`,
       [assessmentId]
     );
+
+    const [statusCounts] = await pool.execute(
+      `SELECT f.status, COUNT(*) AS count
+       FROM findings f
+       JOIN scans s ON s.id = f.scan_id
+       WHERE s.assessment_id = ?
+         AND f.archived_at IS NULL
+         AND s.archived_at IS NULL
+       GROUP BY f.status`,
+      [assessmentId]
+    );
+
+    const reviewsByFinding = new Map();
+    if (findings.length > 0) {
+      const findingIds = findings.map((f) => f.id);
+      const placeholders = findingIds.map(() => '?').join(',');
+      const [reviewRows] = await pool.execute(
+        `SELECT ar.finding_id, ar.decision, ar.remarks, ar.reviewed_at, u.name AS assessor_name
+         FROM assessor_reviews ar
+         JOIN users u ON u.id = ar.assessor_id
+         WHERE ar.finding_id IN (${placeholders})
+         ORDER BY ar.reviewed_at DESC, ar.id DESC`,
+        findingIds
+      );
+      for (const r of reviewRows) {
+        if (!reviewsByFinding.has(r.finding_id)) reviewsByFinding.set(r.finding_id, []);
+        reviewsByFinding.get(r.finding_id).push(r);
+      }
+    }
 
     const [scans] = await pool.execute(
       `SELECT scanner_type, status, started_at, completed_at,
@@ -421,10 +471,14 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
       );
       toolRuns = rows;
     } catch (toolLogError) {
-      // Tool execution logs are supplemental; a missing legacy table must not
-      // prevent exporting the confirmed findings report.
       console.warn('[PDF report] tool_runs unavailable:', toolLogError.message);
     }
+
+    const confirmedBySev = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    for (const f of findings) {
+      if (confirmedBySev[f.severity] !== undefined) confirmedBySev[f.severity] += 1;
+    }
+    const totalAllFindings = statusCounts.reduce((sum, r) => sum + Number(r.count || 0), 0);
 
     // Build the PDF in memory before sending the response.
     const pdfBuffer = await new Promise((resolve, reject) => {
@@ -435,143 +489,151 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
       doc.on('error', reject);
       doc.on('end', () => resolve(Buffer.concat(chunks)));
 
-      doc.fontSize(20)
-        .text('VulneraLens Security Assessment Report');
+      const sectionTitle = (title) => {
+        doc.moveDown(0.8);
+        doc.fontSize(14).fillColor('#6B263D').text(title);
+        doc.fillColor('#000000');
+        doc.moveDown(0.25);
+      };
+
+      doc.fontSize(20).fillColor('#332D30').text('VulneraLens Security Assessment Report');
+      doc.fillColor('#000000');
+      doc.fontSize(9).text('Authorized Web Application Security Assessment · Confirmed Findings Only');
 
       doc.moveDown();
-      doc.fontSize(12).text(`Assessment: ${safeText(assessment.name)}`);
-      doc.text(`Assessment ID: ${assessmentId}`);
-      doc.text(`Status: ${safeText(assessment.status)}`);
-      doc.text(`Created: ${safeText(assessment.created_at)}`);
-      doc.text(`Generated: ${new Date().toLocaleString()}`);
-
+      doc.fontSize(11).text(`Assessment: ${safeText(assessment.name)}`);
+      doc.fontSize(10).text(`Assessment ID: ${assessmentId} | Status: ${safeText(assessment.status)}`);
+      doc.text(`Created: ${safeText(assessment.created_at)} | Generated: ${new Date().toLocaleString()}`);
       if (assessment.description) {
-        doc.moveDown(0.5);
-        doc.fontSize(10).text(`Description: ${safeText(assessment.description)}`);
+        doc.moveDown(0.3);
+        doc.text(`Description: ${safeText(assessment.description)}`);
       }
 
-      doc.moveDown();
-      doc.fontSize(14).text('Scan Summary');
-      doc.moveDown(0.3);
+      sectionTitle('Authorized Target Scope');
+      if (!targets.length) {
+        doc.fontSize(10).text('No linked target records.');
+      } else {
+        for (const t of targets) {
+          doc.fontSize(10).text(
+            `- ${safeText(t.target_url)} (Type: ${safeText(t.target_type)}, Authorized: ${t.authorized ? 'Yes' : 'No'})`
+          );
+        }
+      }
 
-      doc.fontSize(10).text(`Total scan runs: ${scans.length}`);
+      sectionTitle('Executive Summary (Confirmed Findings)');
+      doc.fontSize(10).text(
+        `Confirmed findings included in report: ${findings.length} of ${totalAllFindings} total active findings (${totalAllFindings - findings.length} pending/rejected/mitigated excluded).`
+      );
+      doc.text(
+        `Severity breakdown — Critical: ${confirmedBySev.critical} | High: ${confirmedBySev.high} | Medium: ${confirmedBySev.medium} | Low: ${confirmedBySev.low} | Info: ${confirmedBySev.info}`
+      );
 
+      sectionTitle('Scan Summary');
+      doc.fontSize(10).text(`Total active scan runs: ${scans.length}`);
       if (!scans.length) {
         doc.text('No scans recorded.');
       }
-
       for (const scan of scans) {
-        doc.moveDown(0.3);
-        doc.fontSize(10).text(
-          `${scan.scanner_type} — ${scan.status}`
-        );
+        doc.moveDown(0.25);
+        doc.fontSize(10).text(`${safeText(scan.scanner_type)} — ${safeText(scan.status)}`);
         doc.fontSize(9).text(
           `Started: ${safeText(scan.started_at)} | Completed: ${safeText(scan.completed_at)} | Duration: ${scan.duration_ms ?? 'N/A'} ms`
         );
-
         if (scan.error_message) {
           doc.text(`Error: ${safeText(scan.error_message, 1000)}`);
         }
       }
 
-      doc.moveDown();
-      doc.fontSize(14).text('Individual Tool Execution');
-      doc.moveDown(0.3);
-
+      sectionTitle('Tool Execution Details');
       if (!toolRuns.length) {
         doc.fontSize(10).text('No individual tool execution records found.');
       }
-
       for (const tool of toolRuns) {
         doc.fontSize(10).text(
-          `${tool.tool_name}${tool.tool_version ? ` (${tool.tool_version})` : ''} — ${tool.status}`
+          `${safeText(tool.tool_name)}${tool.tool_version ? ` (${safeText(tool.tool_version, 100)})` : ''} — ${safeText(tool.status)}`
         );
-
         doc.fontSize(9).text(
           `Started: ${safeText(tool.started_at)} | Completed: ${safeText(tool.completed_at)} | Duration: ${tool.duration_ms ?? 'N/A'} ms`
         );
-
         if (tool.command_config) {
           doc.text(`Configuration: ${safeText(tool.command_config, 1000)}`);
         }
-
         if (tool.error_message) {
           doc.text(`Error: ${safeText(tool.error_message, 1000)}`);
         }
-
-        doc.moveDown(0.3);
+        doc.moveDown(0.25);
       }
 
-      doc.moveDown();
-      doc.fontSize(14).text('Confirmed Findings');
-      doc.moveDown(0.3);
-      doc.fontSize(10).text(`Confirmed finding count: ${findings.length}`);
-
+      sectionTitle('Confirmed Findings');
       if (!findings.length) {
-        doc.moveDown(0.5);
-        doc.text('No confirmed findings were recorded for this assessment.');
+        doc.fontSize(10).text('No confirmed findings were recorded for this assessment.');
       }
 
       findings.forEach((finding, index) => {
-        doc.moveDown();
-        doc.fontSize(12).text(
+        doc.moveDown(0.7);
+        doc.fontSize(12).fillColor('#332D30').text(
           `${index + 1}. [${String(finding.severity).toUpperCase()}] ${safeText(finding.title, 200)}`
         );
+        doc.fillColor('#000000');
 
-        doc.fontSize(9).text(`Category: ${safeText(finding.category)}`);
-        doc.text(`URL: ${safeText(finding.affected_url, 500)}`);
-        doc.text(`Source: ${safeText(finding.source_tool)}`);
-        doc.text(`HTTP Method: ${safeText(finding.http_method)}`);
-        doc.text(`Affected Parameter: ${safeText(finding.affected_parameter)}`);
+        doc.fontSize(9).text(
+          `Category: ${safeText(finding.category)} | Source Tool: ${safeText(finding.source_tool)} | Method: ${safeText(finding.http_method)} | Parameter: ${safeText(finding.affected_parameter)}`
+        );
+        doc.text(`Affected URL: ${safeText(finding.affected_url, 500)}`);
+        if (finding.payload) {
+          doc.text(`Captured Payload: ${safeText(finding.payload, 800)}`);
+        }
 
         doc.moveDown(0.2);
-        doc.fontSize(10).text('Description');
-        doc.fontSize(9).text(safeText(finding.ai_explanation || finding.description));
+        doc.fontSize(10).text('Scanner Description');
+        doc.fontSize(9).text(safeText(finding.description));
 
-        if (finding.ai_root_cause) {
+        if (finding.ai_explanation || finding.ai_root_cause) {
           doc.moveDown(0.2);
-          doc.fontSize(10).text('Likely Root Cause');
-          doc.fontSize(9).text(safeText(finding.ai_root_cause));
+          doc.fontSize(10).text(
+            `AI Advisory Triage (${safeText(finding.ai_model, 80)}, confidence: ${safeText(finding.ai_confidence, 30)}${finding.ai_classification ? `, ${safeText(finding.ai_classification, 40)}` : ''})`
+          );
+          if (finding.ai_explanation) doc.fontSize(9).text(safeText(finding.ai_explanation));
+          if (finding.ai_root_cause) doc.fontSize(9).text(`Likely Root Cause: ${safeText(finding.ai_root_cause)}`);
+          if (finding.ai_affected_location) doc.fontSize(9).text(`Affected Location: ${safeText(finding.ai_affected_location, 1000)}`);
+          if (finding.ai_triggered_fields) doc.fontSize(9).text(`Triggered Fields: ${safeText(finding.ai_triggered_fields, 1000)}`);
+          if (finding.ai_reproduction_steps) {
+            doc.fontSize(9).text(`Reproduction Guidance: ${safeText(finding.ai_reproduction_steps, 2500)}`);
+          }
         }
-        if (finding.ai_affected_location) {
+
+        const reviews = reviewsByFinding.get(finding.id) || [];
+        if (reviews.length > 0) {
           doc.moveDown(0.2);
-          doc.fontSize(10).text('Affected Location');
-          doc.fontSize(9).text(safeText(finding.ai_affected_location, 1500));
-        }
-        if (finding.ai_triggered_fields) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Triggered Fields');
-          doc.fontSize(9).text(safeText(finding.ai_triggered_fields, 1500));
-        }
-        if (finding.ai_reproduction_steps) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Reproduction Guidance');
-          doc.fontSize(9).text(safeText(finding.ai_reproduction_steps, 2500));
+          doc.fontSize(10).text('Assessor Verification');
+          for (const r of reviews.slice(0, 3)) {
+            doc.fontSize(9).text(
+              `- ${safeText(r.assessor_name)} (${safeText(r.decision)}) on ${safeText(r.reviewed_at)}: ${safeText(r.remarks, 800)}`
+            );
+          }
         }
 
         if (finding.evidence) {
           doc.moveDown(0.2);
-          doc.fontSize(10).text('Evidence');
-          doc.fontSize(8).text(safeText(finding.evidence, 2500));
+          doc.fontSize(10).text('Scanner Evidence');
+          doc.fontSize(8).text(safeText(finding.evidence, 2000));
         }
 
         if (finding.request_evidence) {
           doc.moveDown(0.2);
-          doc.fontSize(10).text('Request Evidence');
-          doc.fontSize(8).text(safeText(finding.request_evidence, 2500));
+          doc.fontSize(10).text('Request Evidence (Redacted)');
+          doc.fontSize(8).text(safeText(finding.request_evidence, 2000));
         }
 
         if (finding.response_evidence) {
           doc.moveDown(0.2);
-          doc.fontSize(10).text('Response Evidence');
-          doc.fontSize(8).text(safeText(finding.response_evidence, 2500));
+          doc.fontSize(10).text('Response Evidence (Redacted)');
+          doc.fontSize(8).text(safeText(finding.response_evidence, 2000));
         }
 
         doc.moveDown(0.2);
         doc.fontSize(10).text('Remediation');
-        doc.fontSize(9).text(
-          safeText(finding.ai_remediation || finding.remediation)
-        );
+        doc.fontSize(9).text(safeText(finding.ai_remediation || finding.remediation));
 
         if (finding.references_text) {
           doc.moveDown(0.2);
@@ -582,6 +644,19 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
 
       doc.end();
     });
+
+    // Record generated report metadata in reports table without blocking export on filesystem/log errors.
+    try {
+      await fs.mkdir(REPORTS_DIR, { recursive: true });
+      const reportFile = path.join(REPORTS_DIR, `vulneralens-report-${assessmentId}-${Date.now()}.pdf`);
+      await fs.writeFile(reportFile, pdfBuffer);
+      await pool.execute(
+        'INSERT INTO reports (assessment_id, generated_by, file_path) VALUES (?, ?, ?)',
+        [assessmentId, req.user.id, reportFile]
+      );
+    } catch (reportLogErr) {
+      console.warn('[PDF report] could not persist report log:', reportLogErr.message);
+    }
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(

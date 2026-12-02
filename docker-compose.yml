@@ -1,9 +1,8 @@
-
 services:
   db:
     image: mariadb:10.4
     environment:
-      MYSQL_ROOT_PASSWORD: 
+      MYSQL_ROOT_PASSWORD:
       MYSQL_DATABASE: vulneralens_db
     ports:
       - "3307:3306"
@@ -17,14 +16,25 @@ services:
 
   dvwa:
     image: vulnerables/web-dvwa:latest
+    mem_limit: 512m
     ports:
       - "8080:80"
 
   zap:
     image: ghcr.io/zaproxy/zaproxy:stable
-    command: zap.sh -daemon -host 0.0.0.0 -port 8090 -config api.disablekey=true -config api.addrs.addr.name=.* -config api.addrs.addr.regex=true
+    mem_limit: 2g
+    command: zap.sh -daemon -Xmx1536m -host 0.0.0.0 -port 8090 -config api.disablekey=true -config api.addrs.addr.name=.* -config api.addrs.addr.regex=true
+    environment:
+      ZAP_PORT: 8090
     ports:
       - "8090:8090"
+
+  nikto:
+    build:
+      context: ./backend
+      dockerfile: nikto.Dockerfile
+    image: vulneralens-nikto:local
+    profiles: ["tools"]
 
   backend:
     build: ./backend

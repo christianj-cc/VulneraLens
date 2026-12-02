@@ -1,4 +1,3 @@
-
 import GlobalDashboard from './components/GlobalDashboard.jsx';
 import { useEffect, useState } from 'react';
 import { api, getToken, setToken } from './api.js';
@@ -8,13 +7,15 @@ import AssessmentDetail from './components/AssessmentDetail.jsx';
 import GlobalFindings from './components/GlobalFindings.jsx';
 import GlobalReports from './components/GlobalReports.jsx';
 import TrafficHistory from './components/TrafficHistory.jsx';
+import Targets from './components/Targets.jsx';
 
 const NAV = [
   {
-    label: 'Assessment',
+    label: 'Operations',
     items: [
       ['dashboard', 'Dashboard', '▦'],
       ['assessments', 'Assessments', '▤'],
+      ['targets', 'Targets & Scope', '◎'],
       ['findings', 'Findings', '⚑'],
       ['reports', 'Reports', '▧'],
       ['traffic', 'Traffic History', '↔'],
@@ -29,11 +30,19 @@ const NAV = [
   },
 ];
 
+const ASSESSMENT_TABS = [
+  ['overview', 'Overview'],
+  ['assessment-scans', 'Scan Activity'],
+  ['assessment-findings', 'Findings'],
+  ['assessment-reports', 'Reports'],
+];
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()));
   const [selected, setSelected] = useState(null);
   const [section, setSection] = useState('dashboard');
+  const [targetHealth, setTargetHealth] = useState(null);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -45,10 +54,35 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!user) {
+      setTargetHealth(null);
+      return;
+    }
+
+    let alive = true;
+    const checkStatus = () => {
+      api('/targets/status')
+        .then((data) => {
+          if (alive) setTargetHealth(data);
+        })
+        .catch((err) => {
+          if (alive) setTargetHealth({ status: 'unreachable', error: err.message });
+        });
+    };
+
+    checkStatus();
+    const timer = window.setInterval(checkStatus, 30000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [user]);
+
+  useEffect(() => {
     const syncHistory = (event) => {
       const state = event.state || {};
       const nextSection = state.vlSection || (window.location.hash.replace(/^#/, '').startsWith('assessment-') ? 'overview' : window.location.hash.replace(/^#/, '')) || 'dashboard';
-      setSection(['dashboard','assessments','findings','reports','traffic','users','audit','overview','assessment-scans','assessment-findings','assessment-reports'].includes(nextSection) ? nextSection : 'dashboard');
+      setSection(['dashboard','assessments','targets','findings','reports','traffic','users','audit','overview','assessment-scans','assessment-findings','assessment-reports'].includes(nextSection) ? nextSection : 'dashboard');
       setSelected(state.vlAssessment && typeof state.vlAssessment === 'object' ? state.vlAssessment : null);
     };
     window.addEventListener('popstate', syncHistory);
@@ -86,9 +120,18 @@ export default function App() {
     try { window.history.pushState({ vlSection: key, vlAssessment: null }, '', `#${key}`); } catch { /* ignore history errors */ }
 
     if (
-      ['assessments', 'dashboard', 'findings', 'reports', 'traffic', 'users', 'audit'].includes(key)
+      ['assessments', 'targets', 'dashboard', 'findings', 'reports', 'traffic', 'users', 'audit'].includes(key)
     ) {
       setSelected(null);
+    }
+  }
+
+  function selectAssessmentTab(tabKey) {
+    setSection(tabKey);
+    if (selected) {
+      try {
+        window.history.pushState({ vlSection: tabKey, vlAssessment: selected }, '', `#assessment-${selected.id}-${tabKey}`);
+      } catch { /* ignore */ }
     }
   }
 
@@ -101,6 +144,8 @@ export default function App() {
   const isAssessmentView = Boolean(selected) &&
     ['overview', 'assessment-scans', 'assessment-findings', 'assessment-reports'].includes(section);
 
+  const assessmentTabLabel = ASSESSMENT_TABS.find(([key]) => key === section)?.[1];
+
   const pageTitle = isAssessmentView
     ? ({
         overview: 'Overview',
@@ -111,6 +156,24 @@ export default function App() {
     : activeSection?.[1] || 'Dashboard';
 
   const adminOnly = ['users', 'audit'].includes(section);
+
+  const dotClass =
+    targetHealth?.status === 'reachable'
+      ? 'scope-dot scope-dot-ok'
+      : targetHealth?.status === 'unreachable' || targetHealth?.status === 'invalid_scope'
+        ? 'scope-dot scope-dot-err'
+        : 'scope-dot scope-dot-pending';
+
+  const scopeStatusText =
+    targetHealth?.status === 'reachable'
+      ? 'DVWA target reachable'
+      : targetHealth?.status === 'unreachable' || targetHealth?.status === 'invalid_scope'
+        ? 'DVWA target unreachable'
+        : 'Checking target status…';
+
+  const scopeTitle = targetHealth
+    ? `${targetHealth.configured_url || 'DVWA'} — ${targetHealth.status}${targetHealth.http_status ? ` (HTTP ${targetHealth.http_status})` : ''}${targetHealth.error ? `: ${targetHealth.error}` : ''}`
+    : 'Checking local DVWA target reachability';
 
   return (
     <div className="app-shell">
@@ -125,9 +188,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="workspace-label">WORKSPACE</div>
-
-        <nav aria-label="Main navigation" className="side-nav">
+        <nav aria-label="Main navigation" className="side-nav mt-5">
           {NAV.map(group => (
             <div className="nav-group" key={group.label}>
               <div className="nav-heading">{group.label}</div>
@@ -162,8 +223,9 @@ export default function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="scope-note">
-            <span className="scope-dot" /> Local assessment workspace
+          <div className="scope-note" title={scopeTitle}>
+            <span className={dotClass} />
+            <span>{scopeStatusText}</span>
           </div>
 
           <div className="profile">
@@ -199,7 +261,15 @@ export default function App() {
                 <span className="crumb-sep">/</span>
                 <span>Assessment</span>
                 <span className="crumb-sep">/</span>
-                <strong>{selected?.name}</strong>
+                {section === 'overview' ? (
+                  <strong>{selected?.name}</strong>
+                ) : (
+                  <>
+                    <span>{selected?.name}</span>
+                    <span className="crumb-sep">/</span>
+                    <strong>{assessmentTabLabel}</strong>
+                  </>
+                )}
               </>
             ) : (
               <>
@@ -234,6 +304,7 @@ export default function App() {
                   : ({
                       dashboard: 'Overview of all security assessments and verification activity.',
                       assessments: 'Create and manage security assessment engagements.',
+                      targets: 'Inspect the configured DVWA lab target, reachability status, and scope restrictions.',
                       findings: 'Browse findings, evidence, reproduction guidance, and verification status across assessments.',
                       reports: 'View assessment summaries and export confirmed findings globally.',
                       traffic: 'Review HTTP requests and responses captured by the ZAP proxy.',
@@ -242,27 +313,27 @@ export default function App() {
                     }[section] || '')}
               </p>
             </div>
-
-            {isAssessmentView && (
-              <div className="flex flex-wrap gap-2">
-                <button className="text-button" onClick={() => setSection('overview')}>
-                  Overview
-                </button>
-                <button className="text-button" onClick={() => setSection('assessment-scans')}>
-                  Scan Activity
-                </button>
-                <button className="text-button" onClick={() => setSection('assessment-findings')}>
-                  Findings
-                </button>
-                <button className="text-button" onClick={() => setSection('assessment-reports')}>
-                  Reports
-                </button>
-                <button className="text-button" onClick={() => navigate('assessments')}>
-                  All assessments ↗
-                </button>
-              </div>
-            )}
           </div>
+
+          {isAssessmentView && (
+            <div className="folder-tabs" role="tablist" aria-label="Assessment sections">
+              {ASSESSMENT_TABS.map(([key, label]) => {
+                const active = section === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`folder-tab ${active ? 'folder-tab-active' : ''}`}
+                    onClick={() => selectAssessmentTab(key)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {adminOnly && user.role !== 'administrator' ? (
             <div className="notice">
@@ -272,46 +343,48 @@ export default function App() {
             <Administration section={section} />
           ) : section === 'dashboard' ? (
             <GlobalDashboard />
+          ) : section === 'targets' ? (
+            <Targets />
           ) : section === 'findings' ? (
-    <GlobalFindings />
-  ) : section === 'reports' ? (
-    <GlobalReports />
-  ) : section === 'traffic' ? (
-    <TrafficHistory />
-  ) : section === 'assessments' ? (
-    <Assessments
-      user={user}
-      onOpen={(a) => {
-        setSelected(a);
-        setSection('overview');
-        try { window.history.pushState({ vlSection: 'overview', vlAssessment: a }, '', `#assessment-${a.id}`); } catch { /* ignore */ }
-      }}
-    />
-  ) : selected ? (
-    <AssessmentDetail
-      assessment={selected}
-      section={section}
-    />
-  ) : (
-    <div className="panel">
-      <div className="panel-heading">
-        <div>
-          <h2>Select an assessment first</h2>
-          <p>
-            This section contains assessment-specific information.
-            Open an assessment to continue.
-          </p>
-        </div>
+            <GlobalFindings />
+          ) : section === 'reports' ? (
+            <GlobalReports />
+          ) : section === 'traffic' ? (
+            <TrafficHistory />
+          ) : section === 'assessments' ? (
+            <Assessments
+              user={user}
+              onOpen={(a) => {
+                setSelected(a);
+                setSection('overview');
+                try { window.history.pushState({ vlSection: 'overview', vlAssessment: a }, '', `#assessment-${a.id}`); } catch { /* ignore */ }
+              }}
+            />
+          ) : selected ? (
+            <AssessmentDetail
+              assessment={selected}
+              section={section}
+            />
+          ) : (
+            <div className="panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Select an assessment first</h2>
+                  <p>
+                    This section contains assessment-specific information.
+                    Open an assessment to continue.
+                  </p>
+                </div>
 
-        <button
-          className="text-button"
-          onClick={() => navigate('assessments')}
-        >
-          View assessments ↗
-        </button>
-      </div>
-    </div>
-  )}
+                <button
+                  className="text-button"
+                  onClick={() => navigate('assessments')}
+                >
+                  View assessments ↗
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </main>
     </div>

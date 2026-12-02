@@ -184,4 +184,5 @@ ALTER TABLE findings
   ADD COLUMN IF NOT EXISTS ai_root_cause TEXT NULL,
   ADD COLUMN IF NOT EXISTS ai_triggered_fields TEXT NULL,
   ADD COLUMN IF NOT EXISTS ai_affected_location TEXT NULL,
-  ADD COLUMN IF NOT EXISTS ai_reproduction_steps TEXT NULL;
+  ADD COLUMN IF NOT EXISTS ai_reproduction_steps TEXT NULL,
+  ADD COLUMN IF NOT EXISTS ai_classification VARCHAR(60) NULL;

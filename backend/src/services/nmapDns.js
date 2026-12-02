@@ -89,8 +89,12 @@ export async function runNmapDnsScan(scanId, targetUrl) {
     // 1. DNS lookup
     const dnsStarted = Date.now();
     const dnsRecords = await dns.lookup(scope.host, { all: true }).catch(() => []);
-    await pool.execute(`UPDATE tool_runs SET status='completed', completed_at=NOW(), duration_ms=?, parsed_results=?, stdout_text=? WHERE id=?`, [Date.now()-dnsStarted, JSON.stringify(dnsRecords), dnsRecords.map(r => `${r.address} (IPv${r.family})`).join('\n'), dnsRun.insertId]);
-    await pool.execute(`UPDATE tool_runs SET status='running', started_at=NOW() WHERE id=?`, [nmapRun.insertId]);
+    await pool.execute(
+      `UPDATE tool_runs SET status='completed', completed_at=NOW(), duration_ms=?, progress_pct=100, exit_code=0, parsed_results=?, stdout_text=? WHERE id=?`,
+      [Date.now() - dnsStarted, JSON.stringify(dnsRecords), dnsRecords.map(r => `${r.address} (IPv${r.family})`).join('\n'), dnsRun.insertId]
+    );
+    await pool.execute(`UPDATE scans SET progress_pct=20 WHERE id=?`, [scanId]);
+    await pool.execute(`UPDATE tool_runs SET status='running', started_at=NOW(), progress_pct=10 WHERE id=?`, [nmapRun.insertId]);
     const nmapVersion = await execFileAsync('nmap', ['--version'], { timeout: 10000 }).catch(() => ({ stdout: '' }));
     await pool.execute(`UPDATE tool_runs SET tool_version=? WHERE id=?`, [String(nmapVersion.stdout||'').split('\n')[0].slice(0,100), nmapRun.insertId]);
     await pool.execute(

@@ -7,6 +7,9 @@ if (!secret || secret.length < 32 || secret.startsWith('replace_with')) {
 }
 
 const { default: app } = await import('./app.js');
+const { reconcileStaleScans } = await import('./routes/scans.js');
+
+await reconcileStaleScans();
 
 const port = Number(process.env.PORT) || 5050;
 

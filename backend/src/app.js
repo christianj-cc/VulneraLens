@@ -1,4 +1,5 @@
 import express from 'express';
+import cors from 'cors';
 import healthRouter from './routes/health.js';
 import authRoutes from './routes/auth.js';
 import assessmentRoutes from './routes/assessments.js';
@@ -8,15 +9,59 @@ import findingRoutes from './routes/findings.js';
 import adminRoutes from './routes/admin.js';
 import zapHistoryRoutes from './routes/zapHistory.js';
 import { authenticate, authorize } from './middleware/auth.js';
+import pool from './config/db.js';
 
 const app = express();
 
+const allowedOrigins = new Set(
+  [
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    ...(process.env.FRONTEND_ORIGIN ? process.env.FRONTEND_ORIGIN.split(',').map((s) => s.trim()) : []),
+  ].filter(Boolean)
+);
+
 app.disable('x-powered-by');
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  })
+);
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 app.use(express.json({ limit: '100kb' }));
+
+// Lightweight in-memory rate limiter for auth endpoints.
+const authAttempts = new Map();
+function authRateLimit(req, res, next) {
+  const ip = req.ip || 'local';
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const entry = authAttempts.get(ip);
+  if (!entry || now - entry.start > windowMs) {
+    authAttempts.set(ip, { start: now, count: 1 });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > 30) {
+    return res.status(429).json({ error: 'Too many authentication attempts. Please wait and try again.' });
+  }
+  return next();
+}
 
 app.use('/api/health', healthRouter);
 
-app.use('/api/auth', authRoutes);
+app.use('/api/auth', authRateLimit, authRoutes);
 app.use('/api/assessments', assessmentRoutes);
 app.use('/api/targets', targetRoutes);
 app.use('/api/scans', scanRoutes);
@@ -24,9 +69,8 @@ app.use('/api/findings', authenticate, findingRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/zap-history', zapHistoryRoutes);
 
-app.get('/api/reports', authenticate, authorize('administrator', 'assessor'), async (req, res) => {
+app.get('/api/reports', authenticate, authorize('administrator', 'assessor'), async (_req, res) => {
   try {
-    const pool = (await import('./config/db.js')).default;
     const [rows] = await pool.execute(
       `SELECT 
         a.id AS assessment_id, 

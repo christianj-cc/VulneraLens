@@ -3,11 +3,40 @@ import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { isPositiveInt, checkTargetScope } from '../utils/validators.js';
 import { runNmapDnsScan } from '../services/nmapDns.js';
-import { runZapScan } from '../services/zap.js';
-import { runNiktoScan } from '../services/nikto.js';
+import { runZapScan, cancelZapScan } from '../services/zap.js';
+import { runNiktoScan, cancelNiktoScan } from '../services/nikto.js';
 
 const router = Router();
 router.use(authenticate);
+
+export async function reconcileStaleScans() {
+  const msg = 'Scan interrupted because the backend server restarted before completion.';
+  try {
+    const [res] = await pool.execute(
+      `UPDATE scans
+       SET status = 'failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           error_message = COALESCE(error_message, ?),
+           stderr_text = COALESCE(stderr_text, ?)
+       WHERE status IN ('queued', 'running')`,
+      [msg, msg]
+    );
+    await pool.execute(
+      `UPDATE tool_runs
+       SET status = 'failed',
+           completed_at = COALESCE(completed_at, NOW()),
+           error_message = COALESCE(error_message, ?),
+           stderr_text = COALESCE(stderr_text, ?)
+       WHERE status IN ('pending', 'queued', 'running')`,
+      [msg, msg]
+    );
+    if (res.affectedRows > 0) {
+      console.log(`[startup] Reconciled ${res.affectedRows} interrupted scan(s) to failed.`);
+    }
+  } catch (err) {
+    console.warn('[startup] Could not reconcile stale scans:', err.message);
+  }
+}
 
 async function markScanFailed(scanId, err) {
   const message = String(err?.message || err || 'Scan runner failed').slice(0, 3000);
@@ -176,6 +205,47 @@ router.post('/:id/restore', authorize('administrator', 'assessor'), async (req, 
     if (!result.affectedRows) return res.status(404).json({ error: 'Archived scan not found' });
     return res.json({ message: 'Scan restored' });
   } catch { return res.status(500).json({ error: 'Failed to restore scan' }); }
+});
+
+router.post('/:id/cancel', authorize('administrator', 'assessor'), async (req, res) => {
+  const scanId = Number(req.params.id);
+  if (!isPositiveInt(scanId)) return res.status(400).json({ error: 'Invalid scan ID' });
+  try {
+    const [rows] = await pool.execute('SELECT id, scanner_type, status FROM scans WHERE id = ?', [scanId]);
+    if (!rows.length) return res.status(404).json({ error: 'Scan not found' });
+    if (!['queued', 'running'].includes(rows[0].status)) {
+      return res.status(400).json({ error: `Scan #${scanId} is already ${rows[0].status}` });
+    }
+
+    if (['zap', 'owasp_zap'].includes(String(rows[0].scanner_type).toLowerCase())) {
+      await cancelZapScan(scanId).catch(() => {});
+    } else if (String(rows[0].scanner_type).toLowerCase() === 'nikto') {
+      await cancelNiktoScan(scanId).catch(() => {});
+    }
+
+    const msg = `Scan cancelled by ${req.user.email || 'assessor'}.`;
+    await pool.execute(
+      `UPDATE scans
+       SET status = 'failed',
+           completed_at = NOW(),
+           error_message = ?,
+           stderr_text = COALESCE(stderr_text, ?)
+       WHERE id = ? AND status IN ('queued', 'running')`,
+      [msg, msg, scanId]
+    );
+    await pool.execute(
+      `UPDATE tool_runs
+       SET status = 'cancelled',
+           completed_at = NOW(),
+           error_message = ?
+       WHERE scan_id = ? AND status IN ('pending', 'queued', 'running')`,
+      [msg, scanId]
+    );
+    return res.json({ message: 'Scan cancellation requested', scan_id: scanId });
+  } catch (err) {
+    console.error('[cancel scan]', err.message);
+    return res.status(500).json({ error: 'Failed to cancel scan' });
+  }
 });
 
 // Scan execution detail including real tool-run logs and parsed output.
