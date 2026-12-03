@@ -254,6 +254,7 @@ async function pollZapStatus({
   toolRunId = null,
   offset = 0,
   scale = 100,
+  mapScanProgress = (pct) => pct,
 }) {
   const start = Date.now();
   let consecutivePollErrors = 0;
@@ -273,7 +274,7 @@ async function pollZapStatus({
       if (toolRunId !== null) {
         const scaled = Math.max(0, Math.min(100, Math.round(offset + (pct * scale) / 100)));
         await pool.execute('UPDATE tool_runs SET progress_pct=? WHERE id=?', [scaled, toolRunId]);
-        await pool.execute('UPDATE scans SET progress_pct=? WHERE id=?', [scaled, scanId]);
+        await pool.execute('UPDATE scans SET progress_pct=? WHERE id=?', [mapScanProgress(scaled), scanId]);
       }
 
       if (pct >= 100) return;
@@ -388,13 +389,20 @@ export async function cancelZapScan(scanId) {
 /**
  * Run authenticated OWASP ZAP spider + active scan on an in-scope target.
  */
-export async function runZapScan(scanId, targetUrl) {
+export async function runZapScan(
+  scanId,
+  targetUrl,
+  { manageScanLifecycle = true, progressOffset = 0, progressScale = 100 } = {}
+) {
+  const scalePct = (pct) => Math.max(0, Math.min(100, Math.round(progressOffset + (pct * progressScale) / 100)));
   const scope = checkTargetScope(targetUrl);
   if (!scope.ok) {
-    await pool.execute(
-      `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW() WHERE id = ?`,
-      [scope.error, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW() WHERE id = ?`,
+        [scope.error, scanId]
+      );
+    }
     throw new Error(scope.error);
   }
 
@@ -406,10 +414,14 @@ export async function runZapScan(scanId, targetUrl) {
   activeZapJobs.set(scanId, jobState);
 
   try {
-    await pool.execute(
-      `UPDATE scans SET status = 'running', started_at = NOW(), progress_pct = 2 WHERE id = ?`,
-      [scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'running', started_at = NOW(), progress_pct = ? WHERE id = ?`,
+        [scalePct(2), scanId]
+      );
+    } else {
+      await pool.execute(`UPDATE scans SET progress_pct = ? WHERE id = ?`, [scalePct(2), scanId]);
+    }
 
     const [zapRun] = await pool.execute(
       `INSERT INTO tool_runs
@@ -431,7 +443,7 @@ export async function runZapScan(scanId, targetUrl) {
       );
       await pool.execute(
         'UPDATE scans SET progress_pct=? WHERE id=?',
-        [progress, scanId]
+        [scalePct(progress), scanId]
       );
     };
 
@@ -484,6 +496,7 @@ export async function runZapScan(scanId, targetUrl) {
       toolRunId: zapRunId,
       offset: 20,
       scale: 20,
+      mapScanProgress: scalePct,
     });
     await logStage(`Spider crawl completed (ZAP spider job ${spiderRes.scan}). Starting active scan.`, 40);
 
@@ -504,6 +517,7 @@ export async function runZapScan(scanId, targetUrl) {
       toolRunId: zapRunId,
       offset: 40,
       scale: 50,
+      mapScanProgress: scalePct,
     });
     await logStage(`Active scan completed (ZAP active-scan job ${ascanRes.scan}). Retrieving alerts.`, 90);
 
@@ -585,15 +599,22 @@ export async function runZapScan(scanId, targetUrl) {
         zapRunId,
       ]
     );
-    await pool.execute(
-      `UPDATE scans SET status = 'completed', evidence_path = ?, completed_at = NOW(), duration_ms=?, progress_pct=100, stdout_text=?, exit_code=0 WHERE id = ?`,
-      [
-        jsonPath,
-        Date.now() - zapStarted,
-        summaryMsg,
-        scanId,
-      ]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'completed', evidence_path = ?, completed_at = NOW(), duration_ms=?, progress_pct=100, stdout_text=?, exit_code=0 WHERE id = ?`,
+        [
+          jsonPath,
+          Date.now() - zapStarted,
+          summaryMsg,
+          scanId,
+        ]
+      );
+    } else {
+      await pool.execute(
+        `UPDATE scans SET evidence_path = ?, progress_pct = ? WHERE id = ?`,
+        [jsonPath, scalePct(100), scanId]
+      );
+    }
 
     return { jsonPath, alertCount: alerts.length, findingCount: grouped.length };
   } catch (err) {
@@ -621,16 +642,18 @@ export async function runZapScan(scanId, targetUrl) {
       );
     }
 
-    await pool.execute(
-      `UPDATE scans
-       SET status='failed',
-           error_message=?,
-           completed_at=NOW(),
-           duration_ms=?,
-           stderr_text=?
-       WHERE id=? AND status IN ('queued', 'running')`,
-      [msg, Date.now() - zapStarted, msg, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans
+         SET status='failed',
+             error_message=?,
+             completed_at=NOW(),
+             duration_ms=?,
+             stderr_text=?
+         WHERE id=? AND status IN ('queued', 'running')`,
+        [msg, Date.now() - zapStarted, msg, scanId]
+      );
+    }
 
     throw err;
   } finally {

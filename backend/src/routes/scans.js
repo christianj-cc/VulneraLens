@@ -5,6 +5,8 @@ import { isPositiveInt, checkTargetScope } from '../utils/validators.js';
 import { runNmapDnsScan } from '../services/nmapDns.js';
 import { runZapScan, cancelZapScan } from '../services/zap.js';
 import { runNiktoScan, cancelNiktoScan } from '../services/nikto.js';
+import { runAllScans, cancelAllScan } from '../services/allScans.js';
+import { logAudit } from '../utils/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -90,8 +92,8 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
   }
 
   const normalizedType = scanner_type.trim().toLowerCase();
-  const supportedTypes = ['nmap_dns', 'nmap', 'zap', 'owasp_zap', 'nikto'];
-  if (!supportedTypes.includes(normalizedType)) return res.status(400).json({ error: 'Supported scanners: Nmap + DNS, OWASP ZAP, Nikto' });
+  const supportedTypes = ['all', 'nmap_dns', 'nmap', 'zap', 'owasp_zap', 'nikto'];
+  if (!supportedTypes.includes(normalizedType)) return res.status(400).json({ error: 'Supported scanners: All Scanners, Nmap + DNS, OWASP ZAP, Nikto' });
 
   try {
     const [targets] = await pool.execute(
@@ -135,19 +137,78 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
       [scanId]
     );
 
-    if (normalizedType === 'nmap_dns' || normalizedType === 'nmap') {
-      runNmapDnsScan(scanId, target.target_url)
-        .catch((err) => markScanFailed(scanId, err));
-    } else if (normalizedType === 'zap' || normalizedType === 'owasp_zap') {
-      runZapScan(scanId, target.target_url)
-        .catch((err) => markScanFailed(scanId, err));
-    } else if (normalizedType === 'nikto') {
-      runNiktoScan(scanId, target.target_url)
-        .catch((err) => markScanFailed(scanId, err));
-    } else {
+    const runnerMap = {
+      all: () => runAllScans(scanId, target.target_url),
+      nmap_dns: () => runNmapDnsScan(scanId, target.target_url),
+      nmap: () => runNmapDnsScan(scanId, target.target_url),
+      zap: () => runZapScan(scanId, target.target_url),
+      owasp_zap: () => runZapScan(scanId, target.target_url),
+      nikto: () => runNiktoScan(scanId, target.target_url),
+    };
+
+    const runFn = runnerMap[normalizedType];
+    if (!runFn) {
       await pool.execute("UPDATE scans SET status='failed', error_message='Unsupported scanner type', completed_at=NOW() WHERE id=?", [scanId]);
-      return res.status(400).json({ error: 'Supported scanners: nmap_dns, zap, nikto' });
+      return res.status(400).json({ error: 'Supported scanners: all, nmap_dns, zap, nikto' });
     }
+
+    const actorInfo = {
+      userId: req.user.id,
+      actorName: req.user.name || req.user.email,
+      ip: req.ip,
+    };
+    const scanLabel = `Scan #${scanId} (${normalizedType})`;
+
+    await logAudit({
+      req,
+      action: 'Scan started',
+      entityType: 'scan',
+      entityId: scanId,
+      entityLabel: scanLabel,
+      details: `Target: ${target.target_url} (Assessment #${assessmentId})`,
+    });
+
+    runFn()
+      .then(async (outcome) => {
+        if (outcome && outcome.completed === false) {
+          await logAudit({
+            userId: actorInfo.userId,
+            actorName: actorInfo.actorName,
+            action: 'Scan failed',
+            entityType: 'scan',
+            entityId: scanId,
+            entityLabel: scanLabel,
+            status: 'failed',
+            details: (outcome.failures || []).join(' | ') || 'One or more scanner stages failed',
+          });
+          return;
+        }
+        await logAudit({
+          userId: actorInfo.userId,
+          actorName: actorInfo.actorName,
+          action: 'Scan completed',
+          entityType: 'scan',
+          entityId: scanId,
+          entityLabel: scanLabel,
+          details: `Completed against ${target.target_url}`,
+        });
+      })
+      .catch(async (err) => {
+        await markScanFailed(scanId, err);
+        const msg = String(err?.message || err || 'Scan failed');
+        if (msg !== 'Scan cancelled by user') {
+          await logAudit({
+            userId: actorInfo.userId,
+            actorName: actorInfo.actorName,
+            action: 'Scan failed',
+            entityType: 'scan',
+            entityId: scanId,
+            entityLabel: scanLabel,
+            status: 'failed',
+            details: msg,
+          });
+        }
+      });
 
     return res.status(201).json(rows[0]);
   } catch (err) {
@@ -194,6 +255,14 @@ router.post('/:id/archive', authorize('administrator', 'assessor'), async (req, 
   try {
     const [result] = await pool.execute('UPDATE scans SET archived_at=NOW() WHERE id=? AND archived_at IS NULL', [scanId]);
     if (!result.affectedRows) return res.status(404).json({ error: 'Scan not found or already archived' });
+    await logAudit({
+      req,
+      action: 'Scan archived',
+      entityType: 'scan',
+      entityId: scanId,
+      entityLabel: `Scan #${scanId}`,
+      details: 'Soft-archived scan run',
+    });
     return res.json({ message: 'Scan archived; tool logs and findings retained' });
   } catch { return res.status(500).json({ error: 'Failed to archive scan' }); }
 });
@@ -203,6 +272,14 @@ router.post('/:id/restore', authorize('administrator', 'assessor'), async (req, 
   try {
     const [result] = await pool.execute('UPDATE scans SET archived_at=NULL WHERE id=? AND archived_at IS NOT NULL', [scanId]);
     if (!result.affectedRows) return res.status(404).json({ error: 'Archived scan not found' });
+    await logAudit({
+      req,
+      action: 'Scan restored',
+      entityType: 'scan',
+      entityId: scanId,
+      entityLabel: `Scan #${scanId}`,
+      details: 'Restored scan run from archive',
+    });
     return res.json({ message: 'Scan restored' });
   } catch { return res.status(500).json({ error: 'Failed to restore scan' }); }
 });
@@ -217,9 +294,12 @@ router.post('/:id/cancel', authorize('administrator', 'assessor'), async (req, r
       return res.status(400).json({ error: `Scan #${scanId} is already ${rows[0].status}` });
     }
 
-    if (['zap', 'owasp_zap'].includes(String(rows[0].scanner_type).toLowerCase())) {
+    const stype = String(rows[0].scanner_type).toLowerCase();
+    if (stype === 'all') {
+      await cancelAllScan(scanId).catch(() => {});
+    } else if (['zap', 'owasp_zap'].includes(stype)) {
       await cancelZapScan(scanId).catch(() => {});
-    } else if (String(rows[0].scanner_type).toLowerCase() === 'nikto') {
+    } else if (stype === 'nikto') {
       await cancelNiktoScan(scanId).catch(() => {});
     }
 
@@ -241,6 +321,15 @@ router.post('/:id/cancel', authorize('administrator', 'assessor'), async (req, r
        WHERE scan_id = ? AND status IN ('pending', 'queued', 'running')`,
       [msg, scanId]
     );
+    await logAudit({
+      req,
+      action: 'Scan cancelled',
+      entityType: 'scan',
+      entityId: scanId,
+      entityLabel: `Scan #${scanId} (${rows[0].scanner_type})`,
+      status: 'cancelled',
+      details: msg,
+    });
     return res.json({ message: 'Scan cancellation requested', scan_id: scanId });
   } catch (err) {
     console.error('[cancel scan]', err.message);

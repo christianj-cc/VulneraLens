@@ -42,6 +42,10 @@ const STATUS_STYLE = {
   draft: 'status-muted',
   in_progress: 'status-running',
   archived: 'status-muted',
+  success: 'status-confirmed',
+  fallback: 'status-open',
+  blocked: 'status-rejected',
+  cancelled: 'status-muted',
 };
 
 const ALL_CAPS_VALUES = new Set(['draft', 'low', 'medium', 'high', 'critical', 'info']);

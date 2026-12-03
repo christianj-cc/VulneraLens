@@ -186,3 +186,19 @@ ALTER TABLE findings
   ADD COLUMN IF NOT EXISTS ai_affected_location TEXT NULL,
   ADD COLUMN IF NOT EXISTS ai_reproduction_steps TEXT NULL,
   ADD COLUMN IF NOT EXISTS ai_classification VARCHAR(60) NULL;
+
+-- Comprehensive platform audit trail for authentication, scans, findings, AI, reviews, and exports.
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  actor_name VARCHAR(150) NULL,
+  action VARCHAR(80) NOT NULL,
+  entity_type VARCHAR(60) NULL,
+  entity_id INT NULL,
+  entity_label VARCHAR(255) NULL,
+  status VARCHAR(40) NOT NULL DEFAULT 'success',
+  details TEXT NULL,
+  ip_address VARCHAR(64) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_audit_logs_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+);

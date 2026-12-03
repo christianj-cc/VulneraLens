@@ -48,25 +48,36 @@ export function parseNmapXml(xmlContent) {
 /**
  * Run DNS lookup + non-destructive Nmap service scan on an in-scope target.
  */
-export async function runNmapDnsScan(scanId, targetUrl) {
+export async function runNmapDnsScan(
+  scanId,
+  targetUrl,
+  { manageScanLifecycle = true, progressOffset = 0, progressScale = 100 } = {}
+) {
+  const scalePct = (pct) => Math.max(0, Math.min(100, Math.round(progressOffset + (pct * progressScale) / 100)));
   const scope = checkTargetScope(targetUrl);
   if (!scope.ok) {
-    await pool.execute(
-      `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW() WHERE id = ?`,
-      [scope.error, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW() WHERE id = ?`,
+        [scope.error, scanId]
+      );
+    }
     throw new Error(scope.error);
   }
 
-   const runStarted = Date.now();
+  const runStarted = Date.now();
   let dnsRunId = null;
   let nmapRunId = null;
 
   try {
-    await pool.execute(
-      `UPDATE scans SET status = 'running', started_at = NOW() WHERE id = ?`,
-      [scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'running', started_at = NOW(), progress_pct = ? WHERE id = ?`,
+        [scalePct(5), scanId]
+      );
+    } else {
+      await pool.execute(`UPDATE scans SET progress_pct = ? WHERE id = ?`, [scalePct(5), scanId]);
+    }
 
     const [dnsRun] = await pool.execute(
       `INSERT INTO tool_runs
@@ -93,7 +104,7 @@ export async function runNmapDnsScan(scanId, targetUrl) {
       `UPDATE tool_runs SET status='completed', completed_at=NOW(), duration_ms=?, progress_pct=100, exit_code=0, parsed_results=?, stdout_text=? WHERE id=?`,
       [Date.now() - dnsStarted, JSON.stringify(dnsRecords), dnsRecords.map(r => `${r.address} (IPv${r.family})`).join('\n'), dnsRun.insertId]
     );
-    await pool.execute(`UPDATE scans SET progress_pct=20 WHERE id=?`, [scanId]);
+    await pool.execute(`UPDATE scans SET progress_pct=? WHERE id=?`, [scalePct(20), scanId]);
     await pool.execute(`UPDATE tool_runs SET status='running', started_at=NOW(), progress_pct=10 WHERE id=?`, [nmapRun.insertId]);
     const nmapVersion = await execFileAsync('nmap', ['--version'], { timeout: 10000 }).catch(() => ({ stdout: '' }));
     await pool.execute(`UPDATE tool_runs SET tool_version=? WHERE id=?`, [String(nmapVersion.stdout||'').split('\n')[0].slice(0,100), nmapRun.insertId]);
@@ -136,20 +147,29 @@ export async function runNmapDnsScan(scanId, targetUrl) {
       );
     }
 
-    await pool.execute(
-      `UPDATE scans SET status = 'completed', evidence_path = ?, completed_at = NOW(), duration_ms=?, progress_pct=100, stdout_text=?, stderr_text=?, exit_code=0 WHERE id = ?`,
-      [xmlPath, Date.now()-runStarted, nmapStdout, nmapStderr, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'completed', evidence_path = ?, completed_at = NOW(), duration_ms=?, progress_pct=100, stdout_text=?, stderr_text=?, exit_code=0 WHERE id = ?`,
+        [xmlPath, Date.now()-runStarted, nmapStdout, nmapStderr, scanId]
+      );
+    } else {
+      await pool.execute(
+        `UPDATE scans SET evidence_path = COALESCE(evidence_path, ?), progress_pct = ? WHERE id = ?`,
+        [xmlPath, scalePct(100), scanId]
+      );
+    }
 
     return { xmlPath, openPorts, dnsRecords };
   } catch (err) {
     const msg = err.code === 'ENOENT'
       ? 'nmap binary not found on host. Install Nmap or run via Docker Compose.'
       : err.message;
-    await pool.execute(
-      `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW(), duration_ms=? WHERE id = ?`,
-      [msg, Date.now()-runStarted, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans SET status = 'failed', error_message = ?, completed_at = NOW(), duration_ms=? WHERE id = ?`,
+        [msg, Date.now()-runStarted, scanId]
+      );
+    }
     if (dnsRunId || nmapRunId) {
       await pool.execute(
         `UPDATE tool_runs

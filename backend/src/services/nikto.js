@@ -83,7 +83,7 @@ async function resolveRunner(scopeUrl) {
   };
 }
 
-function runCommandWithProgress(scanId, runId, runner) {
+function runCommandWithProgress(scanId, runId, runner, scalePct) {
   return new Promise((resolve, reject) => {
     const child = spawn(runner.bin, runner.args, { windowsHide: true });
     let stdout = '';
@@ -108,7 +108,7 @@ function runCommandWithProgress(scanId, runId, runner) {
     const heartbeat = setInterval(() => {
       progress = Math.min(85, progress + 7);
       pool.execute('UPDATE tool_runs SET progress_pct=? WHERE id=?', [progress, runId]).catch(() => {});
-      pool.execute('UPDATE scans SET progress_pct=? WHERE id=?', [progress, scanId]).catch(() => {});
+      pool.execute('UPDATE scans SET progress_pct=? WHERE id=?', [scalePct(progress), scanId]).catch(() => {});
     }, 5000);
 
     const timeout = setTimeout(() => {
@@ -157,7 +157,12 @@ export async function cancelNiktoScan(scanId) {
   return true;
 }
 
-export async function runNiktoScan(scanId, targetUrl) {
+export async function runNiktoScan(
+  scanId,
+  targetUrl,
+  { manageScanLifecycle = true, progressOffset = 0, progressScale = 100 } = {}
+) {
+  const scalePct = (pct) => Math.max(0, Math.min(100, Math.round(progressOffset + (pct * progressScale) / 100)));
   const scope = checkTargetScope(targetUrl);
   if (!scope.ok) throw new Error(scope.error);
 
@@ -165,12 +170,16 @@ export async function runNiktoScan(scanId, targetUrl) {
   let runId = null;
 
   try {
-    await pool.execute(
-      `UPDATE scans
-       SET status='running', started_at=NOW(), progress_pct=5
-       WHERE id=?`,
-      [scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans
+         SET status='running', started_at=NOW(), progress_pct=?
+         WHERE id=?`,
+        [scalePct(5), scanId]
+      );
+    } else {
+      await pool.execute(`UPDATE scans SET progress_pct=? WHERE id=?`, [scalePct(5), scanId]);
+    }
 
     const [insert] = await pool.execute(
       `INSERT INTO tool_runs
@@ -194,9 +203,9 @@ export async function runNiktoScan(scanId, targetUrl) {
         runId,
       ]
     );
-    await pool.execute(`UPDATE scans SET progress_pct=15 WHERE id=?`, [scanId]);
+    await pool.execute(`UPDATE scans SET progress_pct=? WHERE id=?`, [scalePct(15), scanId]);
 
-    const { code, stdout, stderr } = await runCommandWithProgress(scanId, runId, runner);
+    const { code, stdout, stderr } = await runCommandWithProgress(scanId, runId, runner, scalePct);
 
     if (code !== 0 && !stdout.includes('Target IP:')) {
       throw new Error(stderr.trim() || `Nikto exited with code ${code}`);
@@ -248,26 +257,33 @@ export async function runNiktoScan(scanId, targetUrl) {
       ]
     );
 
-    await pool.execute(
-      `UPDATE scans
-       SET status='completed',
-           evidence_path=?,
-           completed_at=NOW(),
-           duration_ms=?,
-           stdout_text=?,
-           stderr_text=?,
-           exit_code=?,
-           progress_pct=100
-       WHERE id=?`,
-      [
-        evidencePath,
-        Date.now() - started,
-        stdout,
-        stderr,
-        code,
-        scanId,
-      ]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans
+         SET status='completed',
+             evidence_path=?,
+             completed_at=NOW(),
+             duration_ms=?,
+             stdout_text=?,
+             stderr_text=?,
+             exit_code=?,
+             progress_pct=100
+         WHERE id=?`,
+        [
+          evidencePath,
+          Date.now() - started,
+          stdout,
+          stderr,
+          code,
+          scanId,
+        ]
+      );
+    } else {
+      await pool.execute(
+        `UPDATE scans SET evidence_path=COALESCE(evidence_path, ?), progress_pct=? WHERE id=?`,
+        [evidencePath, scalePct(100), scanId]
+      );
+    }
 
     return { findings, evidencePath };
   } catch (err) {
@@ -287,16 +303,18 @@ export async function runNiktoScan(scanId, targetUrl) {
       );
     }
 
-    await pool.execute(
-      `UPDATE scans
-       SET status='failed',
-           error_message=?,
-           completed_at=NOW(),
-           duration_ms=?,
-           stderr_text=?
-       WHERE id=? AND status IN ('queued', 'running')`,
-      [message, Date.now() - started, message, scanId]
-    );
+    if (manageScanLifecycle) {
+      await pool.execute(
+        `UPDATE scans
+         SET status='failed',
+             error_message=?,
+             completed_at=NOW(),
+             duration_ms=?,
+             stderr_text=?
+         WHERE id=? AND status IN ('queued', 'running')`,
+        [message, Date.now() - started, message, scanId]
+      );
+    }
 
     throw err;
   } finally {

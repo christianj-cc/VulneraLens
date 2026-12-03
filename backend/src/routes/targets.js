@@ -2,6 +2,7 @@ import { Router } from 'express';
 import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { checkTargetScope } from '../utils/validators.js';
+import { logAudit } from '../utils/audit.js';
 
 const router = Router();
 router.use(authenticate);
@@ -55,7 +56,16 @@ router.get('/', authorize('administrator', 'assessor'), async (req, res) => {
     return res.status(500).json({ error: err.message || 'Failed to load configured DVWA target' });
   }
 });
-router.post('/', authorize('administrator', 'assessor'), (_req, res) => {
+router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
+  const attempted = req.body?.target_url ? String(req.body.target_url).slice(0, 200) : 'unspecified';
+  await logAudit({
+    req,
+    action: 'Target blocked',
+    entityType: 'target',
+    entityLabel: attempted,
+    status: 'blocked',
+    details: 'Blocked attempt to register an arbitrary target outside configured DVWA scope',
+  });
   res.status(403).json({ error: 'VulneraLens is restricted to the configured DVWA target. Arbitrary targets are disabled.' });
 });
 export default router;

@@ -8,6 +8,7 @@ import GlobalFindings from './components/GlobalFindings.jsx';
 import GlobalReports from './components/GlobalReports.jsx';
 import TrafficHistory from './components/TrafficHistory.jsx';
 import Targets from './components/Targets.jsx';
+import { Badge, inputCls } from './components/ui.jsx';
 
 const NAV = [
   {
@@ -42,7 +43,6 @@ export default function App() {
   const [loading, setLoading] = useState(Boolean(getToken()));
   const [selected, setSelected] = useState(null);
   const [section, setSection] = useState('dashboard');
-  const [targetHealth, setTargetHealth] = useState(null);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -52,31 +52,6 @@ export default function App() {
       .catch(() => { setToken(null); setUser(null); })
       .finally(() => setLoading(false));
   }, []);
-
-  useEffect(() => {
-    if (!user) {
-      setTargetHealth(null);
-      return;
-    }
-
-    let alive = true;
-    const checkStatus = () => {
-      api('/targets/status')
-        .then((data) => {
-          if (alive) setTargetHealth(data);
-        })
-        .catch((err) => {
-          if (alive) setTargetHealth({ status: 'unreachable', error: err.message });
-        });
-    };
-
-    checkStatus();
-    const timer = window.setInterval(checkStatus, 30000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [user]);
 
   useEffect(() => {
     const syncHistory = (event) => {
@@ -109,7 +84,8 @@ export default function App() {
     if (window.history.length > 1) window.history.back(); else navigate('dashboard');
   }
 
-  function logout() {
+  async function logout() {
+    await api('/auth/logout', { method: 'POST' }).catch(() => {});
     setToken(null);
     setUser(null);
     setSelected(null);
@@ -156,24 +132,6 @@ export default function App() {
     : activeSection?.[1] || 'Dashboard';
 
   const adminOnly = ['users', 'audit'].includes(section);
-
-  const dotClass =
-    targetHealth?.status === 'reachable'
-      ? 'scope-dot scope-dot-ok'
-      : targetHealth?.status === 'unreachable' || targetHealth?.status === 'invalid_scope'
-        ? 'scope-dot scope-dot-err'
-        : 'scope-dot scope-dot-pending';
-
-  const scopeStatusText =
-    targetHealth?.status === 'reachable'
-      ? 'DVWA target reachable'
-      : targetHealth?.status === 'unreachable' || targetHealth?.status === 'invalid_scope'
-        ? 'DVWA target unreachable'
-        : 'Checking target status…';
-
-  const scopeTitle = targetHealth
-    ? `${targetHealth.configured_url || 'DVWA'} — ${targetHealth.status}${targetHealth.http_status ? ` (HTTP ${targetHealth.http_status})` : ''}${targetHealth.error ? `: ${targetHealth.error}` : ''}`
-    : 'Checking local DVWA target reachability';
 
   return (
     <div className="app-shell">
@@ -223,11 +181,6 @@ export default function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="scope-note" title={scopeTitle}>
-            <span className={dotClass} />
-            <span>{scopeStatusText}</span>
-          </div>
-
           <div className="profile">
             <div className="avatar">
               {(user.name || 'U').slice(0, 1).toUpperCase()}
@@ -393,17 +346,38 @@ export default function App() {
 
 function Administration({ section }) {
   const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+
+  const load = () => {
+    setLoading(true);
+    return api(section === 'users' ? '/admin/users' : '/admin/audit-log')
+      .then((data) => {
+        setRows(Array.isArray(data) ? data : []);
+        setError('');
+      })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);
+    setSearch('');
 
     api(section === 'users' ? '/admin/users' : '/admin/audit-log')
-      .then(data => {
-        if (alive) setRows(data);
+      .then((data) => {
+        if (alive) {
+          setRows(Array.isArray(data) ? data : []);
+          setError('');
+        }
       })
-      .catch(e => {
+      .catch((e) => {
         if (alive) setError(e.message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
       });
 
     return () => {
@@ -425,84 +399,125 @@ function Administration({ section }) {
         </div>
 
         <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Role</th>
-                <th>Joined</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(u => (
-                <tr key={u.id}>
-                  <td className="primary-cell">{u.name}</td>
-                  <td>{u.email}</td>
-                  <td>
-                    <span className="role-label">{u.role}</span>
-                  </td>
-                  <td>
-                    {u.created_at
-                      ? new Date(u.created_at).toLocaleDateString()
-                      : '—'}
-                  </td>
-                </tr>
-              ))}
-              {!rows.length && (
+          {loading ? (
+            <p className="p-4 text-sm text-ink/60">Loading users…</p>
+          ) : (
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan="4" className="empty-cell">
-                    No user records.
-                  </td>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Joined</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map(u => (
+                  <tr key={u.id}>
+                    <td className="primary-cell">{u.name}</td>
+                    <td>{u.email}</td>
+                    <td>
+                      <span className="role-label">{u.role}</span>
+                    </td>
+                    <td>
+                      {u.created_at
+                        ? new Date(u.created_at).toLocaleDateString()
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+                {!rows.length && (
+                  <tr>
+                    <td colSpan="4" className="empty-cell">
+                      No user records.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
       </section>
     );
   }
+
+  const term = search.trim().toLowerCase();
+  const filteredRows = term
+    ? rows.filter((r) =>
+        `${r.event_type || ''} ${r.finding_title || ''} ${r.actor_name || ''} ${r.status || ''} ${r.details || ''}`
+          .toLowerCase()
+          .includes(term)
+      )
+    : rows;
 
   return (
     <section className="panel">
       <div className="panel-heading">
         <div>
           <h2>Audit activity</h2>
-          <p>Recorded AI analysis requests and human verification decisions.</p>
+          <p>Recorded logins, scans, assessments, AI analyses, human verifications, and PDF exports.</p>
         </div>
-        <span className="record-count">{rows.length} events</span>
+        <div className="flex items-center gap-3">
+          <span className="record-count">{filteredRows.length} of {rows.length} events</span>
+          <button type="button" className="text-button" onClick={load} disabled={loading}>
+            {loading ? 'Refreshing…' : '↻ Refresh'}
+          </button>
+        </div>
+      </div>
+
+      <div className="p-4 border-b border-line bg-canvas/40">
+        <input
+          className={`${inputCls} !w-72`}
+          placeholder="Filter by activity, actor, status, or details…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
 
       <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Activity</th>
-              <th>Finding</th>
-              <th>Actor</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={`${r.event_type}-${r.id}-${i}`}>
-                <td>{r.event_at ? new Date(r.event_at).toLocaleString() : '—'}</td>
-                <td>{r.event_type}</td>
-                <td>{r.finding_title || `#${r.finding_id}`}</td>
-                <td>{r.actor_name || 'System'}</td>
-                <td>{r.details || '—'}</td>
-              </tr>
-            ))}
-            {!rows.length && (
+        {loading && !rows.length ? (
+          <p className="p-4 text-sm text-ink/60">Loading audit events…</p>
+        ) : (
+          <table className="data-table">
+            <thead>
               <tr>
-                <td colSpan="5" className="empty-cell">
-                  No recorded activity yet.
-                </td>
+                <th>Time</th>
+                <th>Activity</th>
+                <th>Target / Entity</th>
+                <th>Actor</th>
+                <th>Status</th>
+                <th>Details</th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {filteredRows.map((r, i) => (
+                <tr key={`${r.event_type}-${r.id}-${i}`}>
+                  <td className="whitespace-nowrap text-xs">
+                    {r.event_at ? new Date(r.event_at).toLocaleString() : '—'}
+                  </td>
+                  <td className="primary-cell">{r.event_type}</td>
+                  <td className="text-xs break-words" style={{ maxWidth: 240 }}>
+                    {r.finding_title || (r.entity_id ? `#${r.entity_id}` : '—')}
+                  </td>
+                  <td className="text-xs">{r.actor_name || 'System'}</td>
+                  <td>
+                    <Badge value={r.status || 'success'} />
+                  </td>
+                  <td className="text-xs break-words" style={{ maxWidth: 340 }}>
+                    {r.details || '—'}
+                  </td>
+                </tr>
+              ))}
+              {!filteredRows.length && (
+                <tr>
+                  <td colSpan="6" className="empty-cell">
+                    {rows.length ? 'No matching audit events.' : 'No recorded activity yet.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, downloadReport } from '../api.js';
 import { Badge, btnCls, btnGhostCls, ErrorMsg, inputCls } from './ui.jsx';
-import { AiPanel, ReviewPanel, SEVERITIES, WalkthroughPanel } from './FindingPanels.jsx';
+import { AiPanel, ArchiveIcon, CancelIcon, ChevronIcon, FindingRow, RestoreIcon, ReviewPanel, SEVERITIES, WalkthroughPanel } from './FindingPanels.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -97,6 +97,10 @@ export default function AssessmentDetail({ assessment, section = 'overview' }) {
     </div>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Dashboard overview (mostly unchanged)                                     */
+/* -------------------------------------------------------------------------- */
 
 function DashboardSection({ dashboard, scans, findings, targets }) {
   const pending = dashboard.byStatus.open || 0;
@@ -246,6 +250,7 @@ function DashboardSection({ dashboard, scans, findings, targets }) {
   );
 }
 
+/* ScanLog in the dashboard overview now reuses the shared ToolRunTimeline */
 function ScanLog({ scanId }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
@@ -269,26 +274,13 @@ function ScanLog({ scanId }) {
         {open ? 'Hide execution details' : 'Execution details'}
       </button>
       {open && (
-        <div className="mt-1 max-w-xl whitespace-normal text-xs space-y-1">
-          {error && <p>{error}</p>}
-          {data?.tool_runs?.map((r) => (
-            <div className="border border-line p-2" key={r.id}>
-              <b>{r.tool_name}</b> · {r.status} · {r.duration_ms ?? '—'} ms
-              {r.error_message && <p className="text-red-600">{r.error_message}</p>}
-              {r.stdout_text && (
-                <details>
-                  <summary>Output</summary>
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap">{r.stdout_text}</pre>
-                </details>
-              )}
-              {r.stderr_text && (
-                <details>
-                  <summary>Error output</summary>
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap">{r.stderr_text}</pre>
-                </details>
-              )}
-            </div>
-          ))}
+        <div className="mt-2 space-y-2 text-xs">
+          {error && <p className="text-red-600">{error}</p>}
+          {data?.tool_runs?.length ? (
+            <ToolRunTimeline runs={data.tool_runs} compact />
+          ) : (
+            <p className="text-ink/60">No tool execution records were returned.</p>
+          )}
         </div>
       )}
     </div>
@@ -304,6 +296,10 @@ function Summary({ label, value, detail }) {
     </div>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Reports (unchanged)                                                       */
+/* -------------------------------------------------------------------------- */
 
 function Reports({ assessment, findings, onExport }) {
   const [busy, setBusy] = useState(false);
@@ -361,9 +357,77 @@ function Section({ title, children }) {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Scans                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/* --- Shared tool-run timeline (used by Scans and DashboardSection) --- */
+
+function ToolRunTimeline({ runs, compact = false }) {
+  if (!runs?.length) return null;
+  return (
+    <ol className="tool-timeline">
+      {runs.map((run, idx) => (
+        <li className="tool-step" key={run.id}>
+          <span className="tool-step-marker" aria-hidden="true">{idx + 1}</span>
+          <div className="tool-step-body">
+            <div className="tool-step-head">
+              <b>{run.tool_name}</b>
+              <Badge value={run.status} />
+              <span className="tool-step-meta">
+                {run.progress_pct != null && <span>{run.progress_pct}%</span>}
+                {run.duration_ms != null && <span>{(run.duration_ms / 1000).toFixed(1)}s</span>}
+                {run.tool_version && <span className="font-mono">v{run.tool_version}</span>}
+              </span>
+            </div>
+
+            <div className="tool-step-times">
+              <span>Started {run.started_at ? new Date(run.started_at).toLocaleTimeString() : '—'}</span>
+              <span>·</span>
+              <span>Finished {run.completed_at ? new Date(run.completed_at).toLocaleTimeString() : '—'}</span>
+            </div>
+
+            {run.command_config && (
+              <p className="tool-step-config"><b>Workflow:</b> {run.command_config}</p>
+            )}
+
+            {run.error_message && (
+              <p className="text-red-600">{run.error_message}</p>
+            )}
+
+            {!compact && run.stdout_text && (
+              <details>
+                <summary>Stdout</summary>
+                <pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stdout_text}</pre>
+              </details>
+            )}
+            {!compact && run.stderr_text && (
+              <details>
+                <summary>Stderr</summary>
+                <pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stderr_text}</pre>
+              </details>
+            )}
+            {!compact && run.parsed_results && (
+              <details>
+                <summary>Parsed results</summary>
+                <pre className="whitespace-pre-wrap max-h-48 overflow-auto">
+                  {typeof run.parsed_results === 'string'
+                    ? run.parsed_results
+                    : JSON.stringify(run.parsed_results, null, 2)}
+                </pre>
+              </details>
+            )}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/* --- The rebuilt Scans page --- */
+
 function Scans({ assessmentId, targets, scans, reload, setError }) {
-  const [targetId, setTargetId] = useState('');
-  const [scanner, setScanner] = useState('nmap_dns');
+  const [scanner, setScanner] = useState('all');
   const [expandedScan, setExpandedScan] = useState(null);
   const [scanDetails, setScanDetails] = useState({});
   const [scanArchiveView, setScanArchiveView] = useState(false);
@@ -371,9 +435,15 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   const [starting, setStarting] = useState(false);
   const [scanList, setScanList] = useState(scans);
 
+  const checkTargetStatus = useCallback(() => {
+    api('/targets/status')
+      .then(setTargetStatus)
+      .catch((e) => setTargetStatus({ status: 'unreachable', error: e.message }));
+  }, []);
+
   useEffect(() => {
-    api('/targets/status').then(setTargetStatus).catch((e) => setError(e.message));
-  }, [setError]);
+    checkTargetStatus();
+  }, [checkTargetStatus]);
 
   useEffect(() => {
     setScanList(scans);
@@ -388,10 +458,6 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
       setScanList(scans);
     }
   }, [scanArchiveView, assessmentId, scans, setError]);
-
-  useEffect(() => {
-    if (!targetId && targets.length) setTargetId(String(targets[0].id));
-  }, [targets, targetId]);
 
   async function archiveScan(scan) {
     try {
@@ -412,15 +478,14 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
     }
   }
 
-  async function showDetails(id) {
+  async function toggleDetails(id) {
     if (expandedScan === id) {
       setExpandedScan(null);
       return;
     }
-
     setExpandedScan(id);
+    if (scanDetails[id] && !scanDetails[id].loading) return;
     setScanDetails((prev) => ({ ...prev, [id]: { loading: true } }));
-
     try {
       const detail = await api(`/scans/${id}/details`);
       setScanDetails((prev) => ({
@@ -456,13 +521,17 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   async function add(e) {
     e.preventDefault();
     if (starting) return;
+    if (!targets.length) {
+      setError('No configured DVWA target is linked to this assessment.');
+      return;
+    }
     setStarting(true);
     try {
       await api('/scans', {
         method: 'POST',
         body: {
           assessment_id: assessmentId,
-          target_id: Number(targetId),
+          target_id: Number(targets[0].id),
           scanner_type: scanner,
         },
       });
@@ -475,160 +544,268 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   }
 
   return (
-    <Section title="Assessment activity">
-      <p className="helper-text !mx-0">
-        Run tools only against the configured DVWA instance. Each tool run saves its configuration, timestamps, duration, progress, version when available, raw output, parsed results, and error output in Tool details.
-      </p>
-
-      <details className="panel p-3 text-sm">
-        <summary className="font-semibold cursor-pointer">Tool information and limitations</summary>
-        <div className="mt-2 space-y-2">
-          <p><b>Nmap:</b> identifies open ports and service/version details; service detection may be incomplete or inaccurate.</p>
-          <p><b>DNS Enumeration:</b> resolves the configured hostname to address records; it does not perform broad third-party domain enumeration.</p>
-          <p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p>
-          <p><b>Nikto:</b> checks web-server configuration and common exposed resources; findings are indicators that require manual verification.</p>
+    <div className="space-y-6">
+      {/* ---- Start-scan panel ---- */}
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Start a scan</h2>
+            <p>
+              Configured DVWA target:{' '}
+              <span className="font-mono">{targets[0]?.target_url || 'DVWA target not configured'}</span>
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              className="target-status-pill"
+              title={
+                targetStatus?.error
+                  ? targetStatus.error
+                  : targetStatus?.checked_at
+                    ? `Checked ${new Date(targetStatus.checked_at).toLocaleTimeString()}`
+                    : 'Checking DVWA reachability'
+              }
+            >
+              <span
+                className={
+                  targetStatus?.status === 'reachable'
+                    ? 'scope-dot scope-dot-ok'
+                    : targetStatus?.status === 'unreachable' || targetStatus?.status === 'invalid_scope'
+                      ? 'scope-dot scope-dot-err'
+                      : 'scope-dot scope-dot-pending'
+                }
+              />
+              <span>
+                {targetStatus?.status === 'reachable'
+                  ? `Target reachable${targetStatus?.http_status ? ` · HTTP ${targetStatus.http_status}` : ''}`
+                  : targetStatus?.status === 'unreachable' || targetStatus?.status === 'invalid_scope'
+                    ? 'Target unreachable'
+                    : 'Checking target…'}
+              </span>
+            </span>
+            <button type="button" className="text-button" onClick={checkTargetStatus} title="Refresh target reachability">
+              ↻
+            </button>
+          </div>
         </div>
-      </details>
 
-      <div className="border border-line p-3 text-sm">
-        <b>Configured DVWA target:</b> {targets[0]?.target_url || 'Loading target…'}{' '}
-        <span className="ml-2">
-          {targetStatus?.status === 'reachable'
-            ? 'Reachable'
-            : targetStatus?.status === 'unreachable'
-              ? 'Unreachable'
-              : 'Checking…'}
-        </span>
-        {targetStatus?.http_status && <span> · HTTP {targetStatus.http_status}</span>}
-        {targetStatus?.error && <p className="text-amber-700">{targetStatus.error}</p>}
-      </div>
-
-      {targets.length === 0 && (
-        <p className="text-sm text-ink/60">
-          The configured DVWA target is not linked. Reopen or recreate the assessment after checking DVWA configuration.
-        </p>
-      )}
-
-      <form onSubmit={add} className="flex flex-wrap items-end gap-3">
-        <div className="min-w-64 border border-line bg-surface px-3 py-2 text-sm">
-          <span className="block text-xs text-ink/60">Fixed assessment target</span>
-          <strong className="font-mono">{targets[0]?.target_url || 'DVWA target not configured'}</strong>
-        </div>
-        <select className={`${inputCls} !w-auto`} value={scanner} onChange={(e) => setScanner(e.target.value)}>
-          <option value="nmap_dns">Nmap + DNS Enumeration</option>
-          <option value="zap">OWASP ZAP</option>
-          <option value="nikto">Nikto Web Server Checks</option>
-        </select>
-        <button className={btnGhostCls} disabled={targets.length === 0 || starting}>
-          {starting ? 'Starting…' : 'Start scan'}
-        </button>
-      </form>
-
-      <div className="flex justify-between items-center mt-3">
-        <b>{scanArchiveView ? 'Archived scan runs' : 'Scan activity'}</b>
-        <button className="text-button" onClick={() => setScanArchiveView((v) => !v)}>
-          {scanArchiveView ? 'Show active scans' : 'View archived scans'}
-        </button>
-      </div>
-
-      <ul className="text-sm">
-        {scanList.map((s) => (
-          <li key={s.id} className="border-b border-line py-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span>Scan #{s.id} — {s.scanner_type} on</span>
-              <span className="font-mono text-xs">{s.target_url}</span>
-              <Badge value={s.status} />
-              {['queued', 'running'].includes(s.status) && (
-                <span className="text-xs text-ink/60">{s.progress_pct ?? 0}%</span>
-              )}
-              {s.duration_ms != null && (
-                <span className="text-xs text-ink/50">{(s.duration_ms / 1000).toFixed(1)}s</span>
-              )}
-              <button className="text-button" onClick={() => showDetails(s.id)}>
-                {expandedScan === s.id ? 'Hide tool details' : 'Tool details'}
-              </button>
-              {!scanArchiveView && ['queued', 'running'].includes(s.status) && (
-                <button className="text-button text-red-700" onClick={() => cancelScan(s.id)}>
-                  Cancel
-                </button>
-              )}
-              <button className="text-button" onClick={() => archiveScan(s)}>
-                {scanArchiveView ? 'Restore' : 'Archive'}
-              </button>
+        <div className="p-4 space-y-4">
+          {targetStatus?.status === 'unreachable' && (
+            <div className="notice notice-warning text-xs">
+              <b>DVWA target appears unreachable:</b> {targetStatus.error || 'Check that the Docker dvwa container is running.'}
             </div>
+          )}
 
-            {s.error_message && s.status === 'failed' && expandedScan !== s.id && (
-              <p className="mt-1 text-xs text-red-700">{s.error_message}</p>
-            )}
+          {targets.length === 0 && (
+            <p className="text-sm text-ink/60">
+              The configured DVWA target is not linked. Reopen or recreate the assessment after checking DVWA configuration.
+            </p>
+          )}
 
-            {expandedScan === s.id && (
-              <div className="mt-2 border-l-2 border-line pl-3 text-xs space-y-3">
-                {scanDetails[s.id]?.loading && <p>Loading execution details…</p>}
-                {scanDetails[s.id]?.error && (
-                  <p className="text-red-600">Error loading details: {scanDetails[s.id].error}</p>
-                )}
+          <form onSubmit={add} className="flex flex-wrap items-end gap-3">
+            <label className="block text-sm">
+              <span className="mb-1 block font-semibold">Scanner</span>
+              <select
+                className={`${inputCls} !w-auto`}
+                value={scanner}
+                onChange={(e) => setScanner(e.target.value)}
+              >
+                <option value="all">All Scanners (Nmap + DNS, Nikto, OWASP ZAP)</option>
+                <option value="nmap_dns">Nmap + DNS Enumeration</option>
+                <option value="zap">OWASP ZAP</option>
+                <option value="nikto">Nikto Web Server Checks</option>
+              </select>
+            </label>
+            <button
+              className={btnGhostCls}
+              disabled={targets.length === 0 || starting}
+            >
+              {starting ? 'Starting…' : 'Start scan'}
+            </button>
+          </form>
 
-                {scanDetails[s.id]?.tool_runs?.map((run) => (
-                  <div key={run.id} className="space-y-1 border-b border-line pb-3">
-                    <div className="flex items-center gap-2">
-                      <b>{run.tool_name}</b>
-                      <Badge value={run.status} />
-                    </div>
-                    <p>Progress: {run.progress_pct ?? 0}% · Version: {run.tool_version || 'Not recorded'}</p>
-                    <p><b>Workflow/configuration:</b> {run.command_config || 'Not recorded'}</p>
-                    <p>
-                      Started: {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
-                      {' · '}Finished: {run.completed_at ? new Date(run.completed_at).toLocaleString() : '—'}
-                      {' · '}Duration: {run.duration_ms ?? '—'} ms
-                    </p>
-                    {run.error_message && <p className="text-red-600">{run.error_message}</p>}
-                    {run.stdout_text && (
-                      <details>
-                        <summary>Stdout</summary>
-                        <pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stdout_text}</pre>
-                      </details>
-                    )}
-                    {run.stderr_text && (
-                      <details>
-                        <summary>Stderr</summary>
-                        <pre className="whitespace-pre-wrap max-h-48 overflow-auto">{run.stderr_text}</pre>
-                      </details>
-                    )}
-                    {run.parsed_results && (
-                      <details>
-                        <summary>Parsed results</summary>
-                        <pre className="whitespace-pre-wrap max-h-48 overflow-auto">
-                          {typeof run.parsed_results === 'string'
-                            ? run.parsed_results
-                            : JSON.stringify(run.parsed_results, null, 2)}
-                        </pre>
-                      </details>
-                    )}
-                  </div>
-                ))}
+          <details className="text-sm">
+            <summary className="cursor-pointer font-semibold">Tool information and limitations</summary>
+            <div className="mt-2 space-y-2 text-ink/80">
+              <p><b>All Scanners:</b> runs Nmap + DNS, Nikto, and OWASP ZAP sequentially in one scan so they do not overload DVWA or ZAP concurrently.</p>
+              <p><b>Nmap:</b> identifies open ports and service/version details; service detection may be incomplete or inaccurate.</p>
+              <p><b>DNS Enumeration:</b> resolves the configured hostname to address records; it does not perform broad third-party domain enumeration.</p>
+              <p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p>
+              <p><b>Nikto:</b> checks web-server configuration and common exposed resources; findings are indicators that require manual verification.</p>
+            </div>
+          </details>
+        </div>
+      </section>
 
-                {scanDetails[s.id] &&
-                  !scanDetails[s.id].loading &&
-                  !scanDetails[s.id].error &&
-                  (scanDetails[s.id].tool_runs || []).length === 0 && (
-                    <p>No tool execution records were returned.</p>
-                  )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      {/* ---- Scan activity table ---- */}
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>{scanArchiveView ? 'Archived scan runs' : 'Scan activity'}</h2>
+            <p>
+              {scanArchiveView
+                ? 'Restore an archived run to bring it back into the active list.'
+                : 'Live status, timing, and per-tool execution order.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="record-count">{scanList.length} runs</span>
+            <button
+              className="text-button"
+              onClick={() => {
+                setExpandedScan(null);
+                setScanArchiveView((v) => !v);
+              }}
+            >
+              {scanArchiveView ? 'Show active scans' : 'View archived scans'}
+            </button>
+          </div>
+        </div>
 
-      {scanList.length === 0 && (
-        <p className="text-sm text-ink/60">No {scanArchiveView ? 'archived' : 'active'} scans.</p>
-      )}
-    </Section>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: '44px' }} aria-label="Expand" />
+                <th>Scan</th>
+                <th>Target</th>
+                <th>Status</th>
+                <th>Timing</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scanList.map((s) => {
+                const isOpen = expandedScan === s.id;
+                const isLive = ['queued', 'running'].includes(s.status);
+                return (
+                  <FragmentRow
+                    key={s.id}
+                    scan={s}
+                    isOpen={isOpen}
+                    isLive={isLive}
+                    archiveView={scanArchiveView}
+                    onToggle={() => toggleDetails(s.id)}
+                    onCancel={() => cancelScan(s.id)}
+                    onArchive={() => archiveScan(s)}
+                    detail={scanDetails[s.id]}
+                  />
+                );
+              })}
+              {!scanList.length && (
+                <tr>
+                  <td colSpan="6" className="empty-cell">
+                    No {scanArchiveView ? 'archived' : 'active'} scans.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   );
 }
+
+/* A scan row plus its (optional) full-width detail row beneath it */
+function FragmentRow({ scan, isOpen, isLive, archiveView, onToggle, onCancel, onArchive, detail }) {
+  return (
+    <>
+      <tr className={isOpen ? 'is-open' : undefined}>
+        <td>
+          <button
+            type="button"
+            className="icon-action-btn"
+            onClick={onToggle}
+            aria-label={isOpen ? `Hide details for scan ${scan.id}` : `Show details for scan ${scan.id}`}
+            title={isOpen ? 'Hide details' : 'Show details'}
+          >
+            <ChevronIcon open={isOpen} />
+          </button>
+        </td>
+        <td className="primary-cell">
+          #{scan.id} · {scan.scanner_type}
+          {scan.error_message && scan.status === 'failed' && (
+            <div className="text-xs text-red-700">{scan.error_message}</div>
+          )}
+        </td>
+        <td className="break-all font-mono text-xs">{scan.target_url}</td>
+        <td>
+          <Badge value={scan.status} />
+          {isLive && (
+            <span className="ml-2 text-xs text-ink/60">{scan.progress_pct ?? 0}%</span>
+          )}
+        </td>
+        <td>
+          {scan.started_at ? new Date(scan.started_at).toLocaleString() : 'Not started'}
+          {scan.completed_at && (
+            <div className="text-xs text-ink/50">
+              Ended {new Date(scan.completed_at).toLocaleTimeString()}
+            </div>
+          )}
+          {scan.duration_ms != null && (
+            <div className="text-xs text-ink/50">{(scan.duration_ms / 1000).toFixed(1)}s</div>
+          )}
+        </td>
+        <td>
+          <div className="flex items-center justify-end gap-1.5">
+            {!archiveView && isLive && (
+              <button
+                type="button"
+                className="icon-action-btn"
+                onClick={onCancel}
+                title="Cancel scan"
+                aria-label={`Cancel scan ${scan.id}`}
+              >
+                <CancelIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-action-btn"
+              onClick={onArchive}
+              title={archiveView ? 'Restore scan' : 'Archive scan'}
+              aria-label={`${archiveView ? 'Restore' : 'Archive'} scan ${scan.id}`}
+            >
+              {archiveView ? <RestoreIcon /> : <ArchiveIcon />}
+            </button>
+          </div>
+        </td>
+      </tr>
+
+      {isOpen && (
+        <tr className="detail-row">
+          <td colSpan="6">
+            <div className="space-y-3 text-sm">
+              {detail?.loading && <p>Loading execution details…</p>}
+              {detail?.error && (
+                <p className="text-red-600">Error loading details: {detail.error}</p>
+              )}
+
+              {detail?.tool_runs?.length ? (
+                <ToolRunTimeline runs={detail.tool_runs} />
+              ) : (
+                detail && !detail.loading && !detail.error && (
+                  <p className="text-ink/60">No tool execution records were returned.</p>
+                )
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Findings — aligned with Scan Activity table + readable detail view        */
+/* -------------------------------------------------------------------------- */
 
 function Findings({ scans, findings, targetOrigin, reload, setError }) {
   const empty = { scan_id: '', title: '', severity: 'info', affected_url: '', description: '', evidence: '', remediation: '' };
   const [form, setForm] = useState(empty);
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [expandedId, setExpandedId] = useState(null);
   const [reviewing, setReviewing] = useState(null);
   const [analyzing, setAnalyzing] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -646,6 +823,7 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
     try {
       await api('/findings', { method: 'POST', body: { ...form, scan_id: Number(form.scan_id) } });
       setForm(empty);
+      setShowManualForm(false);
       reload();
     } catch (err) {
       setError(err.message);
@@ -653,6 +831,7 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
   }
 
   async function analyze(fid) {
+    setExpandedId(fid);
     setAnalyzing(fid);
     try {
       const res = await api(`/findings/${fid}/analyze`, { method: 'POST', body: {} });
@@ -669,12 +848,18 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
     setBusyId(fid);
     try {
       await api(`/findings/${fid}/archive`, { method: 'POST' });
+      if (expandedId === fid) setExpandedId(null);
       reload();
     } catch (err) {
       setError(err.message);
     } finally {
       setBusyId(null);
     }
+  }
+
+  function toggleRowPanel(fid, currentPanel, setter) {
+    setExpandedId(fid);
+    setter(currentPanel === fid ? null : fid);
   }
 
   const filtered = useMemo(() => {
@@ -692,120 +877,143 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
   const visible = filtered.slice(0, limit);
 
   return (
-    <Section title={`Findings (${filtered.length} of ${findings.length})`}>
-      {scans.length > 0 && (
-        <form onSubmit={add} className="grid gap-3 border border-line bg-surface p-3 md:grid-cols-3">
-          <select className={inputCls} value={form.scan_id} onChange={set('scan_id')} required>
-            <option value="">Scan…</option>
-            {scans.map((s) => <option key={s.id} value={s.id}>#{s.id} {s.scanner_type}</option>)}
-          </select>
-          <input className={inputCls} placeholder="Title" value={form.title} onChange={set('title')} required minLength={2} />
-          <select className={inputCls} value={form.severity} onChange={set('severity')}>
-            {SEVERITIES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <input className={inputCls} placeholder="Affected URL (in DVWA scope or /path)" value={form.affected_url} onChange={set('affected_url')} />
-          <input className={inputCls} placeholder="Description" value={form.description} onChange={set('description')} />
-          <input className={inputCls} placeholder="Evidence" value={form.evidence} onChange={set('evidence')} />
-          <input className={`${inputCls} md:col-span-2`} placeholder="Remediation" value={form.remediation} onChange={set('remediation')} />
-          <button className={btnCls}>Add manual finding</button>
-        </form>
-      )}
-
-      <div className="flex flex-wrap gap-2 items-center">
-        <input
-          className={`${inputCls} !w-60`}
-          placeholder="Search findings…"
-          value={search}
-          onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }}
-        />
-        <select
-          className={`${inputCls} !w-auto`}
-          value={sevFilter}
-          onChange={(e) => { setSevFilter(e.target.value); setLimit(PAGE_SIZE); }}
-        >
-          <option value="all">All severities</option>
-          {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select
-          className={`${inputCls} !w-auto`}
-          value={statusFilter}
-          onChange={(e) => { setStatusFilter(e.target.value); setLimit(PAGE_SIZE); }}
-        >
-          <option value="all">All statuses</option>
-          <option value="open">Pending review</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="false_positive">Rejected</option>
-          <option value="mitigated">Mitigated</option>
-        </select>
-      </div>
-
-      {filtered.length === 0 && (
-        <p className="text-sm text-ink/60">
-          {findings.length ? 'No findings match the current filter.' : 'No findings yet.'}
-        </p>
-      )}
-
-      {visible.map((f) => (
-        <div key={f.id} className="finding-card">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge kind="severity" value={f.severity} />
-            <Badge value={f.status} />
-            <span className="finding-title">{f.title}</span>
-            <span className="text-xs text-ink/60">
-              {f.source_tool || f.scanner_type || 'Scan'} · {f.review_count} review(s)
-            </span>
-            <button className="ml-auto text-accent underline" disabled={analyzing === f.id} onClick={() => analyze(f.id)}>
-              {analyzing === f.id ? 'Analyzing…' : f.ai_explanation ? 'Re-analyze' : 'Analyze with AI'}
-            </button>
-            <button className="text-accent underline" onClick={() => setRecreating(recreating === f.id ? null : f.id)}>
-              {recreating === f.id ? 'Hide walkthrough' : 'Recreate vulnerability'}
-            </button>
-            <button className="text-accent underline" onClick={() => setReviewing(reviewing === f.id ? null : f.id)}>
-              {reviewing === f.id ? 'Close' : 'Review'}
-            </button>
-            <button className="text-accent underline" disabled={busyId === f.id} onClick={() => archiveFinding(f.id)}>
-              Archive
+    <div className="space-y-6">
+      {showManualForm && scans.length > 0 && (
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Add manual finding</h2>
+              <p>Record an observation verified manually against an in-scope DVWA scan.</p>
+            </div>
+            <button type="button" className="text-button" onClick={() => setShowManualForm(false)}>
+              Close
             </button>
           </div>
-
-          {f.affected_url && (
-            <p className="mt-1 font-mono text-xs break-all">
-              {f.affected_url}
-              {f.affected_parameter ? ` · param: ${f.affected_parameter}` : ''}
-            </p>
-          )}
-          {f.description && <p className="mt-1">{f.description}</p>}
-          {f.evidence && <p className="mt-1 text-ink/70 break-words"><b>Evidence:</b> {f.evidence}</p>}
-          {f.remediation && <p className="mt-1 text-ink/70"><b>Scanner remediation:</b> {f.remediation}</p>}
-
-          {recreating === f.id && (
-            <WalkthroughPanel finding={f} fallbackOrigin={targetOrigin} />
-          )}
-
-          {analyzing === f.id && (
-            <p className="mt-2 border border-line bg-surface px-3 py-2 text-xs">AI is analyzing this finding…</p>
-          )}
-
-          {f.ai_explanation && analyzing !== f.id && (
-            <AiPanel finding={f} notes={aiNotes[f.id]} />
-          )}
-
-          {reviewing === f.id && (
-            <ReviewPanel findingId={f.id} reload={reload} setError={setError} />
-          )}
-        </div>
-      ))}
-
-      {filtered.length > limit && (
-        <div className="flex justify-center pt-2">
-          <button
-            className="text-button border border-line bg-surface px-4 py-2"
-            onClick={() => setLimit((n) => n + PAGE_SIZE)}
-          >
-            Show more findings ({filtered.length - limit} remaining)
-          </button>
-        </div>
+          <form onSubmit={add} className="grid gap-3 p-4 md:grid-cols-3">
+            <select className={inputCls} value={form.scan_id} onChange={set('scan_id')} required>
+              <option value="">Scan…</option>
+              {scans.map((s) => <option key={s.id} value={s.id}>#{s.id} {s.scanner_type}</option>)}
+            </select>
+            <input className={inputCls} placeholder="Title" value={form.title} onChange={set('title')} required minLength={2} />
+            <select className={inputCls} value={form.severity} onChange={set('severity')}>
+              {SEVERITIES.map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <input className={inputCls} placeholder="Affected URL (in DVWA scope or /path)" value={form.affected_url} onChange={set('affected_url')} />
+            <input className={inputCls} placeholder="Description" value={form.description} onChange={set('description')} />
+            <input className={inputCls} placeholder="Evidence" value={form.evidence} onChange={set('evidence')} />
+            <input className={`${inputCls} md:col-span-2`} placeholder="Remediation" value={form.remediation} onChange={set('remediation')} />
+            <button className={btnCls}>Save finding</button>
+          </form>
+        </section>
       )}
-    </Section>
+
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Assessment findings</h2>
+            <p>Expand any row to inspect the full description, captured evidence, AI triage, walkthrough, and verification controls.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="record-count">{filtered.length} of {findings.length} findings</span>
+            {scans.length > 0 && (
+              <button
+                type="button"
+                className={btnGhostCls}
+                onClick={() => setShowManualForm((v) => !v)}
+              >
+                {showManualForm ? 'Hide manual form' : '+ Add manual finding'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 items-center p-4 border-b border-line bg-canvas/40">
+          <input
+            className={`${inputCls} !w-64`}
+            placeholder="Search title, URL, parameter…"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }}
+          />
+          <select
+            className={`${inputCls} !w-auto`}
+            value={sevFilter}
+            onChange={(e) => { setSevFilter(e.target.value); setLimit(PAGE_SIZE); }}
+          >
+            <option value="all">All severities</option>
+            {SEVERITIES.map((s) => (
+              <option key={s} value={s}>
+                {s === 'info' ? 'Informational' : s[0].toUpperCase() + s.slice(1)}
+              </option>
+            ))}
+          </select>
+          <select
+            className={`${inputCls} !w-auto`}
+            value={statusFilter}
+            onChange={(e) => { setStatusFilter(e.target.value); setLimit(PAGE_SIZE); }}
+          >
+            <option value="all">All statuses</option>
+            <option value="open">Pending Review</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="false_positive">Rejected</option>
+            <option value="mitigated">Mitigated</option>
+          </select>
+        </div>
+
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: '44px' }} aria-label="Expand" />
+                <th>Finding</th>
+                <th>Severity</th>
+                <th>Status</th>
+                <th>Source</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((f) => (
+                <FindingRow
+                  key={f.id}
+                  finding={f}
+                  isOpen={expandedId === f.id}
+                  analyzing={analyzing === f.id}
+                  busy={busyId === f.id}
+                  showWalkthrough={recreating === f.id}
+                  showReview={reviewing === f.id}
+                  aiNotes={aiNotes[f.id]}
+                  targetOrigin={targetOrigin}
+                  onToggle={() => setExpandedId(expandedId === f.id ? null : f.id)}
+                  onAnalyze={() => analyze(f.id)}
+                  onWalkthrough={() => toggleRowPanel(f.id, recreating, setRecreating)}
+                  onReview={() => toggleRowPanel(f.id, reviewing, setReviewing)}
+                  onArchive={() => archiveFinding(f.id)}
+                  reload={reload}
+                  setError={setError}
+                />
+              ))}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan="6" className="empty-cell">
+                    {findings.length ? 'No findings match the current filter.' : 'No findings recorded yet.'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {filtered.length > limit && (
+          <div className="flex justify-center p-4 border-t border-line">
+            <button
+              className="text-button border border-line bg-surface px-4 py-2"
+              onClick={() => setLimit((n) => n + PAGE_SIZE)}
+            >
+              Show more findings ({filtered.length - limit} remaining)
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

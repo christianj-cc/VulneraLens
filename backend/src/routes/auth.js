@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
 import { authenticate } from '../middleware/auth.js';
 import { isValidEmail } from '../utils/validators.js';
+import { logAudit } from '../utils/audit.js';
 
 const router = Router();
 const SALT_ROUNDS = 12;
@@ -40,6 +41,17 @@ router.post('/register', async (req, res) => {
       [name.trim(), cleanEmail, passwordHash, assignedRole]
     );
 
+    await logAudit({
+      req,
+      userId: result.insertId,
+      actorName: name.trim(),
+      action: 'User registered',
+      entityType: 'user',
+      entityId: result.insertId,
+      entityLabel: cleanEmail,
+      details: `Registered account with role ${assignedRole}`,
+    });
+
     return res.status(201).json({
       id: result.insertId,
       name: name.trim(),
@@ -62,25 +74,57 @@ router.post('/login', async (req, res) => {
   }
 
   try {
+    const cleanEmail = email.trim().toLowerCase();
     const [rows] = await pool.execute(
       'SELECT id, name, email, password_hash, role FROM users WHERE email = ?',
-      [email.trim().toLowerCase()]
+      [cleanEmail]
     );
     if (rows.length === 0) {
+      await logAudit({
+        req,
+        actorName: cleanEmail,
+        action: 'Sign in',
+        entityType: 'auth',
+        entityLabel: cleanEmail,
+        status: 'failed',
+        details: 'Unknown email address',
+      });
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
     const user = rows[0];
     const match = await bcrypt.compare(password, user.password_hash);
     if (!match) {
+      await logAudit({
+        req,
+        userId: user.id,
+        actorName: user.name,
+        action: 'Sign in',
+        entityType: 'auth',
+        entityId: user.id,
+        entityLabel: user.email,
+        status: 'failed',
+        details: 'Incorrect password',
+      });
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
     const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
+      { id: user.id, name: user.name, email: user.email, role: user.role },
       process.env.JWT_SECRET,
       { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRES_IN || '8h' }
     );
+
+    await logAudit({
+      req,
+      userId: user.id,
+      actorName: user.name,
+      action: 'Sign in',
+      entityType: 'auth',
+      entityId: user.id,
+      entityLabel: user.email,
+      details: `Signed in as ${user.role}`,
+    });
 
     return res.json({
       token,
@@ -89,6 +133,18 @@ router.post('/login', async (req, res) => {
   } catch {
     return res.status(500).json({ error: 'Login failed' });
   }
+});
+
+router.post('/logout', authenticate, async (req, res) => {
+  await logAudit({
+    req,
+    action: 'Sign out',
+    entityType: 'auth',
+    entityId: req.user.id,
+    entityLabel: req.user.email,
+    details: 'User signed out',
+  });
+  return res.json({ message: 'Signed out' });
 });
 
 router.get('/me', authenticate, async (req, res) => {

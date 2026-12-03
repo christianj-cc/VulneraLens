@@ -1,6 +1,78 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Badge, btnCls, inputCls } from './ui.jsx';
+import { Badge, btnCls, btnGhostCls, inputCls } from './ui.jsx';
+
+export function ChevronIcon({ open }) {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ transform: open ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform .15s' }}
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+export function CancelIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+export function ArchiveIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="21 8 21 21 3 21 3 8" />
+      <rect x="1" y="3" width="22" height="5" />
+      <line x1="10" y1="12" x2="14" y2="12" />
+    </svg>
+  );
+}
+
+export function RestoreIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="1 4 1 10 7 10" />
+      <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+    </svg>
+  );
+}
+
+export function SparkleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+    </svg>
+  );
+}
+
+export function WalkthroughIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="5 3 19 12 5 21 5 3" />
+    </svg>
+  );
+}
+
+export function ReviewIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="9 11 12 14 22 4" />
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  );
+}
 
 export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'];
 export const DECISIONS = ['confirmed', 'false_positive', 'needs_retest', 'mitigated'];
@@ -415,5 +487,222 @@ export function ReviewPanel({ findingId, reload, setError }) {
         ))}
       </div>
     </div>
+  );
+}
+
+export function FindingRow({
+  finding: f,
+  isOpen,
+  analyzing,
+  busy,
+  showWalkthrough,
+  showReview,
+  aiNotes,
+  targetOrigin = 'http://127.0.0.1:8080',
+  showAssessment = false,
+  archivedView = false,
+  onToggle,
+  onAnalyze,
+  onWalkthrough,
+  onReview,
+  onArchive,
+  reload,
+  setError,
+}) {
+  return (
+    <>
+      <tr className={isOpen ? 'is-open' : undefined}>
+        <td>
+          <button
+            type="button"
+            className="icon-action-btn"
+            onClick={onToggle}
+            aria-label={isOpen ? `Collapse finding ${f.id}` : `Expand finding ${f.id}`}
+            title={isOpen ? 'Hide details' : 'Expand details'}
+          >
+            <ChevronIcon open={isOpen} />
+          </button>
+        </td>
+        <td className="finding-summary-cell">
+          <div className="primary-cell">{f.title}</div>
+          <div className="finding-submeta">
+            {showAssessment && (f.assessment_name || f.assessment_id) && (
+              <span className="finding-meta-pill">
+                {f.assessment_name || `Assessment #${f.assessment_id}`}
+              </span>
+            )}
+            {f.affected_url && (
+              <span className="font-mono break-all">{f.affected_url}</span>
+            )}
+            {f.affected_parameter && (
+              <span className="finding-meta-pill">param: {f.affected_parameter}</span>
+            )}
+            {f.ai_explanation && (
+              <span className="finding-meta-pill">AI analyzed</span>
+            )}
+            {f.review_count > 0 && (
+              <span>{f.review_count} review(s)</span>
+            )}
+          </div>
+        </td>
+        <td><Badge kind="severity" value={f.severity} /></td>
+        <td><Badge value={f.status} /></td>
+        <td className="text-xs">{f.source_tool || f.scanner_type || 'Scan'}</td>
+        <td>
+          <div className="flex items-center justify-end gap-1.5">
+            {!archivedView && (
+              <>
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  disabled={analyzing}
+                  onClick={onAnalyze}
+                  title={f.ai_explanation ? 'Re-analyze with AI' : 'Analyze with AI'}
+                  aria-label={f.ai_explanation ? `Re-analyze finding ${f.id} with AI` : `Analyze finding ${f.id} with AI`}
+                >
+                  <SparkleIcon />
+                </button>
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  onClick={onWalkthrough}
+                  title="Recreate vulnerability walkthrough"
+                  aria-label={`Walkthrough for finding ${f.id}`}
+                >
+                  <WalkthroughIcon />
+                </button>
+                <button
+                  type="button"
+                  className="icon-action-btn"
+                  onClick={onReview}
+                  title="Human verification review"
+                  aria-label={`Review finding ${f.id}`}
+                >
+                  <ReviewIcon />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="icon-action-btn"
+              disabled={busy}
+              onClick={onArchive}
+              title={archivedView ? 'Restore finding' : 'Archive finding'}
+              aria-label={`${archivedView ? 'Restore' : 'Archive'} finding ${f.id}`}
+            >
+              {archivedView ? <RestoreIcon /> : <ArchiveIcon />}
+            </button>
+          </div>
+        </td>
+      </tr>
+
+      {isOpen && (
+        <tr className="detail-row">
+          <td colSpan="6">
+            <div className="finding-detail-shell space-y-4">
+              <div className="finding-detail-meta">
+                {showAssessment && (
+                  <div>
+                    <span className="field-kicker">Assessment</span>
+                    <p className="text-xs">{f.assessment_name || `Assessment #${f.assessment_id || 'unknown'}`}</p>
+                  </div>
+                )}
+                <div>
+                  <span className="field-kicker">Endpoint</span>
+                  <p className="font-mono text-xs break-all">
+                    {f.http_method ? `${f.http_method} ` : ''}{f.affected_url || 'Not captured'}
+                  </p>
+                </div>
+                <div>
+                  <span className="field-kicker">Parameter</span>
+                  <p className="font-mono text-xs">{f.affected_parameter || 'Not captured'}</p>
+                </div>
+                <div>
+                  <span className="field-kicker">Captured payload</span>
+                  <p className="font-mono text-xs break-all">{f.payload || 'Not captured'}</p>
+                </div>
+                <div>
+                  <span className="field-kicker">Scan</span>
+                  <p className="text-xs">#{f.scan_id} · {f.scanner_type || f.source_tool || 'Recorded'}</p>
+                </div>
+              </div>
+
+              {f.description && (
+                <div>
+                  <span className="field-kicker">Scanner description</span>
+                  <p className="finding-prose">{f.description}</p>
+                </div>
+              )}
+
+              {f.remediation && (
+                <div>
+                  <span className="field-kicker">Scanner remediation</span>
+                  <p className="finding-prose">{f.remediation}</p>
+                </div>
+              )}
+
+              {(f.evidence || f.request_evidence || f.response_evidence || f.references_text) && (
+                <div className="finding-evidence-group space-y-2">
+                  {f.evidence && (
+                    <details>
+                      <summary>Scanner evidence</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.evidence}</pre>
+                    </details>
+                  )}
+                  {f.request_evidence && (
+                    <details>
+                      <summary>Request evidence (redacted)</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.request_evidence}</pre>
+                    </details>
+                  )}
+                  {f.response_evidence && (
+                    <details>
+                      <summary>Response evidence (redacted)</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.response_evidence}</pre>
+                    </details>
+                  )}
+                  {f.references_text && (
+                    <details>
+                      <summary>References</summary>
+                      <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{f.references_text}</pre>
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {!archivedView && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button type="button" className={btnGhostCls} disabled={analyzing} onClick={onAnalyze}>
+                    {analyzing ? 'Analyzing…' : f.ai_explanation ? 'Re-analyze with AI' : 'Analyze with AI'}
+                  </button>
+                  <button type="button" className={btnGhostCls} onClick={onWalkthrough}>
+                    {showWalkthrough ? 'Hide walkthrough' : 'Recreate vulnerability'}
+                  </button>
+                  <button type="button" className={btnGhostCls} onClick={onReview}>
+                    {showReview ? 'Close review' : 'Review'}
+                  </button>
+                </div>
+              )}
+
+              {analyzing && (
+                <p className="border border-line bg-surface px-3 py-2 text-xs">AI is analyzing this finding…</p>
+              )}
+
+              {f.ai_explanation && !analyzing && (
+                <AiPanel finding={f} notes={aiNotes} />
+              )}
+
+              {!archivedView && showWalkthrough && (
+                <WalkthroughPanel finding={f} fallbackOrigin={targetOrigin} />
+              )}
+
+              {!archivedView && showReview && (
+                <ReviewPanel findingId={f.id} reload={reload} setError={setError} />
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }

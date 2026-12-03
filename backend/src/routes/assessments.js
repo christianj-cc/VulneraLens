@@ -5,6 +5,7 @@ import PDFDocument from 'pdfkit';
 import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { isPositiveInt } from '../utils/validators.js';
+import { logAudit } from '../utils/audit.js';
 
 const REPORTS_DIR = path.resolve(process.cwd(), 'evidence', 'reports');
 
@@ -92,6 +93,15 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
       'SELECT * FROM assessments WHERE id = ?',
       [assessmentId]
     );
+
+    await logAudit({
+      req,
+      action: 'Assessment created',
+      entityType: 'assessment',
+      entityId: assessmentId,
+      entityLabel: rows[0]?.name || name.trim(),
+      details: `Status: ${assessmentStatus}`,
+    });
 
     return res.status(201).json(rows[0]);
   } catch (err) {
@@ -187,6 +197,15 @@ router.put('/:id', authorize('administrator', 'assessor'), async (req, res) => {
       [assessmentId]
     );
 
+    await logAudit({
+      req,
+      action: 'Assessment updated',
+      entityType: 'assessment',
+      entityId: assessmentId,
+      entityLabel: updatedName,
+      details: `Status: ${updatedStatus}`,
+    });
+
     return res.json(rows[0]);
   } catch (err) {
     console.error('[update assessment]', err.message);
@@ -218,6 +237,15 @@ router.post('/:id/archive', authorize('administrator', 'assessor'), async (req, 
     if (result.affectedRows === 0) {
       return res.status(404).json({ error: 'Assessment not found or already archived' });
     }
+
+    await logAudit({
+      req,
+      action: 'Assessment archived',
+      entityType: 'assessment',
+      entityId: assessmentId,
+      entityLabel: `Assessment #${assessmentId}`,
+      details: 'Soft-archived assessment',
+    });
 
     return res.json({ message: 'Assessment archived; all records retained' });
   } catch (err) {
@@ -255,6 +283,15 @@ router.post('/:id/restore', authorize('administrator', 'assessor'), async (req, 
       'SELECT * FROM assessments WHERE id = ?',
       [assessmentId]
     );
+
+    await logAudit({
+      req,
+      action: 'Assessment restored',
+      entityType: 'assessment',
+      entityId: assessmentId,
+      entityLabel: rows[0]?.name || `Assessment #${assessmentId}`,
+      details: `Restored with status ${rows[0]?.status || 'draft'}`,
+    });
 
     return res.json(rows[0]);
   } catch (err) {
@@ -657,6 +694,15 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
     } catch (reportLogErr) {
       console.warn('[PDF report] could not persist report log:', reportLogErr.message);
     }
+
+    await logAudit({
+      req,
+      action: 'PDF report exported',
+      entityType: 'assessment',
+      entityId: assessmentId,
+      entityLabel: assessment.name,
+      details: `Exported ${findings.length} confirmed finding(s) (${pdfBuffer.length} bytes)`,
+    });
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(

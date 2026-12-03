@@ -3,6 +3,7 @@ import pool from '../config/db.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { isPositiveInt, checkTargetScope } from '../utils/validators.js';
 import { analyzeFinding } from '../services/ai.js';
+import { logAudit } from '../utils/audit.js';
 
 const router = Router();
 
@@ -159,6 +160,15 @@ router.post('/', authorize('administrator', 'assessor'), async (req, res) => {
       [insert.insertId]
     );
 
+    await logAudit({
+      req,
+      action: 'Manual finding created',
+      entityType: 'finding',
+      entityId: insert.insertId,
+      entityLabel: title.trim(),
+      details: `Severity: ${severity}; Scan #${scanId}`,
+    });
+
     return res.status(201).json(created[0]);
   } catch (err) {
     console.error('[create finding]', err.message);
@@ -239,6 +249,16 @@ router.post('/:id/analyze', authorize('administrator', 'assessor'), async (req, 
       console.warn('[AI log]', logErr.message);
     }
 
+    await logAudit({
+      req,
+      action: 'AI analysis',
+      entityType: 'finding',
+      entityId: findingId,
+      entityLabel: rows[0].title,
+      status: analysis.source === 'offline' ? 'fallback' : 'success',
+      details: `Model: ${analysis.model}; Suggested severity: ${result.severity}; Classification: ${result.classification || 'n/a'}`,
+    });
+
     return res.json({
       finding_id: findingId,
       ...result,
@@ -306,7 +326,7 @@ router.post('/:id/reviews', authorize('administrator', 'assessor'), async (req, 
 
   try {
     const [existing] = await pool.execute(
-      'SELECT id FROM findings WHERE id = ? AND archived_at IS NULL',
+      'SELECT id, title FROM findings WHERE id = ? AND archived_at IS NULL',
       [findingId]
     );
 
@@ -344,6 +364,16 @@ router.post('/:id/reviews', authorize('administrator', 'assessor'), async (req, 
       [findingId]
     );
 
+    await logAudit({
+      req,
+      action: 'Human verification',
+      entityType: 'finding',
+      entityId: findingId,
+      entityLabel: existing[0].title,
+      status: decision,
+      details: `${severity ? `Severity -> ${severity}; ` : ''}${remarks.trim()}`,
+    });
+
     return res.status(201).json(reviewRows[0]);
   } catch (err) {
     if (connection) await connection.rollback();
@@ -364,6 +394,14 @@ router.post('/:id/archive', authorize('administrator', 'assessor'), async (req, 
       [findingId]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Finding not found or already archived' });
+    await logAudit({
+      req,
+      action: 'Finding archived',
+      entityType: 'finding',
+      entityId: findingId,
+      entityLabel: `Finding #${findingId}`,
+      details: 'Soft-archived finding',
+    });
     return res.json({ message: 'Finding archived; review and AI history retained' });
   } catch (err) {
     console.error('[archive finding]', err.message);
@@ -381,6 +419,14 @@ router.post('/:id/restore', authorize('administrator', 'assessor'), async (req, 
       [findingId]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Archived finding not found' });
+    await logAudit({
+      req,
+      action: 'Finding restored',
+      entityType: 'finding',
+      entityId: findingId,
+      entityLabel: `Finding #${findingId}`,
+      details: 'Restored finding from archive',
+    });
     return res.json({ message: 'Finding restored' });
   } catch (err) {
     console.error('[restore finding]', err.message);
