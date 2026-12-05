@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Badge, btnGhostCls, ErrorMsg } from './ui.jsx';
+import { Badge, btnCls, btnGhostCls, ErrorMsg } from './ui.jsx';
 
 export default function Targets() {
   const [targets, setTargets] = useState([]);
@@ -57,7 +57,7 @@ export default function Targets() {
             <h2>Configured DVWA Target Status</h2>
             <p>Live connectivity check from the VulneraLens backend to the configured lab target.</p>
           </div>
-          <button className={btnGhostCls} onClick={load} disabled={checking}>
+          <button className={btnCls} onClick={load} disabled={checking}>
             {checking ? 'Checking…' : '↻ Check reachability'}
           </button>
         </div>

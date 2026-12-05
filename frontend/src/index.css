@@ -6,6 +6,7 @@
   --color-accent: #6B263D;
   --color-ink: #332D30;
   --color-line: #D3C7B8;
+  --color-panel-dark: #4A3F42; 
   --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
@@ -148,6 +149,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .data-table .primary-cell { color: #332D30; font-weight: 600; }
 .empty-cell { padding: 22px 15px !important; color: #928587 !important; text-align: center; }
 .role-label { display: inline-block; padding: 3px 7px; background: #EEE5E2; color: #6B263D; font-size: 10px; text-transform: capitalize; }
+.role-label-deactivated {background: #F1E1E1; color: #8A3434;}
 .notice { border: 1px solid #D3C7B8; background: #FBF9F5; padding: 16px; color: #6B263D; }
 .notice-warning { border-color: #D5B77E; background: #F7F0E1; color: #76551C; }
 .report-summary { display: flex; gap: 0; border-bottom: 1px solid #E4DCD2; }
@@ -294,15 +296,22 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
   box-shadow: 0 -2px 6px rgba(51, 45, 48, 0.04);
 }
 
-/* NEW */
+/* ------------------------------------------------------------------ */
+/* Scan detail row + tool-run timeline                                */
+/* ------------------------------------------------------------------ */
 
-/* Scan detail row + tool-run timeline */
 .data-table tr.is-open td { background: #F4F0EA; }
 
 .data-table tr.detail-row > td {
   background: #F4F0EA;
   padding: 14px 18px 18px;
   border-top: 1px dashed #D3C7B8;
+  width: 100%;
+}
+
+.data-table tr.detail-row .finding-detail-shell {
+  width: 100%;
+  min-width: 0;
 }
 
 .tool-timeline {
@@ -387,7 +396,10 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
   font-size: 11px;
 }
 
-/* Assessment findings table + readable detail view */
+/* ------------------------------------------------------------------ */
+/* Assessment findings table + readable detail view                   */
+/* ------------------------------------------------------------------ */
+
 .finding-summary-cell {
   max-width: 520px;
 }
@@ -421,14 +433,18 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
 .finding-detail-meta .field-kicker {
   margin: 0 0 3px;
 }
+
+/* Single canonical .finding-prose rule (was duplicated before). */
 .finding-prose {
   margin: 0;
-  max-width: 78ch;
   color: #3D3537;
   font-size: 13px;
   line-height: 1.65;
   white-space: pre-line;
+  width: 100%;
+  max-width: none;
 }
+
 .finding-evidence-group details summary {
   cursor: pointer;
   color: #6B263D;
@@ -443,6 +459,24 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
   font-size: 11px;
 }
 
+/* Ensure <details> inside the detail row span the full cell width
+   (otherwise Safari/Chrome shrink them to the <summary> width). */
+.finding-detail-shell details {
+  width: 100%;
+  max-width: 100%;
+}
+.finding-detail-shell details[open] {
+  display: block;
+}
+.finding-detail-shell details > summary {
+  width: 100%;
+}
+.finding-detail-shell details > *:not(summary) {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .target-status-pill {
   display: inline-flex;
   align-items: center;
@@ -453,4 +487,59 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
   color: #332D30;
   font-size: 12px;
   font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ */
+/* AI summary strip in the finding row header                         */
+/* ------------------------------------------------------------------ */
+
+.finding-ai-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #EFE2E7;
+  color: #6B263D;
+  font-weight: 700;
+}
+.finding-ai-diff {
+  color: #8A3434;
+  font-weight: 700;
+}
+.finding-ai-conf {
+  color: #6B4D57;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ */
+/* Scanner prose rendered by ScannerProse                             */
+/* ------------------------------------------------------------------ */
+
+.scanner-phase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+.scanner-phase {
+  border-left: 3px solid #D3C7B8;
+  padding-left: 10px;
+}
+.scanner-phase-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .65px;
+  text-transform: uppercase;
+  color: #806F73;
+  margin-bottom: 4px;
+}
+.scanner-prose-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+  color: #3D3537;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.scanner-prose-list li + li {
+  margin-top: 3px;
 }

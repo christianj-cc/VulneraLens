@@ -2,69 +2,73 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import pool from '../config/db.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 import { isValidEmail } from '../utils/validators.js';
 import { logAudit } from '../utils/audit.js';
 
 const router = Router();
 const SALT_ROUNDS = 12;
 
-router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body ?? {};
+// Admin-only: an authenticated administrator creates accounts.
+// The very first user in the system is still seeded out-of-band (db:init
+// or a manual INSERT), so there's no bootstrap branch here.
+router.post(
+  '/register',
+  authenticate,
+  authorize('administrator'),
+  async (req, res) => {
+    const { name, email, password, role } = req.body ?? {};
 
-  if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
-    return res.status(400).json({ error: 'Name must be 2-100 characters' });
-  }
-  if (!isValidEmail(email)) {
-    return res.status(400).json({ error: 'Valid email is required' });
-  }
-  // bcrypt only uses the first 72 bytes
-  if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) {
-    return res.status(400).json({ error: 'Password must be 8-72 characters' });
-  }
-
-  const cleanEmail = email.trim().toLowerCase();
-
-  try {
-    const [existing] = await pool.execute('SELECT id FROM users WHERE email = ?', [cleanEmail]);
-    if (existing.length > 0) {
-      return res.status(409).json({ error: 'Email is already registered' });
+    if (!name || typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
+      return res.status(400).json({ error: 'Name must be 2-100 characters' });
+    }
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Valid email is required' });
+    }
+    if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ error: 'Password must be 8-72 characters' });
     }
 
-    // Self-registration never grants admin, except the very first account (bootstrap).
-    const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM users');
-    const assignedRole = total === 0 ? 'administrator' : 'assessor';
+    const assignedRole = role === 'administrator' ? 'administrator' : 'assessor';
+    const cleanEmail = email.trim().toLowerCase();
 
-    const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-    const [result] = await pool.execute(
-      'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
-      [name.trim(), cleanEmail, passwordHash, assignedRole]
-    );
+    try {
+      const [existing] = await pool.execute('SELECT id FROM users WHERE email = ?', [cleanEmail]);
+      if (existing.length > 0) {
+        return res.status(409).json({ error: 'Email is already registered' });
+      }
 
-    await logAudit({
-      req,
-      userId: result.insertId,
-      actorName: name.trim(),
-      action: 'User registered',
-      entityType: 'user',
-      entityId: result.insertId,
-      entityLabel: cleanEmail,
-      details: `Registered account with role ${assignedRole}`,
-    });
+      const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+      const [result] = await pool.execute(
+        'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+        [name.trim(), cleanEmail, passwordHash, assignedRole]
+      );
 
-    return res.status(201).json({
-      id: result.insertId,
-      name: name.trim(),
-      email: cleanEmail,
-      role: assignedRole,
-    });
-  } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ error: 'Email is already registered' });
+      await logAudit({
+        req,
+        userId: req.user.id,
+        actorName: req.user.name,
+        action: 'User created',
+        entityType: 'user',
+        entityId: result.insertId,
+        entityLabel: cleanEmail,
+        details: `Created account for ${name.trim()} with role ${assignedRole}`,
+      });
+
+      return res.status(201).json({
+        id: result.insertId,
+        name: name.trim(),
+        email: cleanEmail,
+        role: assignedRole,
+      });
+    } catch (err) {
+      if (err.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'Email is already registered' });
+      }
+      return res.status(500).json({ error: 'Registration failed' });
     }
-    return res.status(500).json({ error: 'Registration failed' });
   }
-});
+);
 
 router.post('/login', async (req, res) => {
   const { email, password } = req.body ?? {};

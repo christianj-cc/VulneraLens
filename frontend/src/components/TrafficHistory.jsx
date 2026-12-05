@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
-import { inputCls } from './ui.jsx';
+import { btnCls, btnGhostCls, inputCls } from './ui.jsx';
 
 const display = (value) => {
   if (value === null || value === undefined || value === '') return 'Not available';
@@ -77,7 +77,7 @@ export default function TrafficHistory() {
             <p>Requests and responses captured by the ZAP proxy (cookies, tokens, and credentials redacted).</p>
           </div>
 
-          <button className="text-button" onClick={loadHistory} disabled={loading}>
+          <button className={btnCls} onClick={loadHistory} disabled={loading}>
             {loading ? 'Refreshing…' : '↻ Refresh'}
           </button>
         </div>

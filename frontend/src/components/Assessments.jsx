@@ -219,7 +219,7 @@ export default function Assessments({ user, onOpen }) {
                 <th>Status</th>
                 <th>Created by</th>
                 <th>Created</th>
-                <th>Action</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>

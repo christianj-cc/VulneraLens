@@ -10,7 +10,8 @@
     "dev": "node --watch src/server.js",
     "db:init": "node scripts/init-db.js",
     "db:test": "node scripts/test-db.js",
-    "db:seed": "node scripts/seed-demo.js"
+    "db:seed": "node scripts/seed-demo.js",
+    "db:setup": "npm run db:init && npm run db:seed"
   },
   "engines": {
     "node": ">=18"

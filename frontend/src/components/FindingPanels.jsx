@@ -138,7 +138,6 @@ export function getDvwaModuleUrl(finding, fallbackOrigin = 'http://127.0.0.1:808
     }
   }
 
-  // Never stop at the homepage "/" when the finding clearly identifies a DVWA vulnerability module.
   if (target && (target.pathname === '/' || target.pathname === '')) {
     if (route) {
       return `${target.origin}/vulnerabilities/${route}/`;
@@ -148,7 +147,6 @@ export function getDvwaModuleUrl(finding, fallbackOrigin = 'http://127.0.0.1:808
 
   if (target) return target.toString();
 
-  // For network/DNS items without an HTTP URL, only return a module URL if one matched.
   return route ? `${new URL(fallbackOrigin).origin}/vulnerabilities/${route}/` : '';
 }
 
@@ -189,12 +187,17 @@ export function WalkthroughPanel({ finding, fallbackOrigin = 'http://127.0.0.1:8
   const triggeredFields = parseStoredList(finding.ai_triggered_fields);
 
   return (
-    <div className="mt-3 border-t border-line pt-3 space-y-3 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">Reproduction & Verification Walkthrough</h3>
+    <div className="mt-3 border border-line bg-canvas">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent px-3 py-1.5 text-canvas">
+        <span className="text-xs font-semibold uppercase tracking-wide">
+          Reproduction &amp; Verification Walkthrough
+        </span>
+        <span className="text-xs opacity-80">
+          Manual verification guide — authorized DVWA lab use only
+        </span>
         {moduleUrl && (
           <a
-            className="inline-flex border border-line px-3 py-1.5 text-xs font-semibold text-accent hover:bg-surface"
+            className="ml-auto inline-flex items-center gap-1 border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
             href={moduleUrl}
             target="_blank"
             rel="noopener noreferrer"
@@ -204,64 +207,66 @@ export function WalkthroughPanel({ finding, fallbackOrigin = 'http://127.0.0.1:8
         )}
       </div>
 
-      <p className="text-xs text-ink/70">
-        Authorized local DVWA lab use only. Steps below rely strictly on captured scan evidence and AI guidance without inventing payloads.
-      </p>
-
-      <div className="border border-line bg-canvas p-3 space-y-1 text-xs">
-        <p className="field-kicker">Captured Endpoint & Input</p>
-        <p className="font-mono break-all">
-          <b>{finding.http_method || 'HTTP'}</b> {blank(finding.affected_url, 'No URL recorded')}
+      <div className="space-y-3 p-3 text-sm">
+        <p className="text-xs text-ink/70">
+          Steps below rely strictly on captured scan evidence and AI guidance without inventing payloads.
         </p>
-        <p><b>Parameter / Header:</b> {blank(finding.affected_parameter)}</p>
-        <p className="break-all"><b>Captured Payload:</b> {blank(finding.payload)}</p>
-      </div>
 
-      <div className="space-y-1.5">
-        <p className="field-kicker">
-          {aiSteps.length > 0 ? 'AI-Generated Reproduction Steps (Advisory)' : 'Evidence-Based Verification Guide'}
-        </p>
-        <ol className="list-decimal pl-5 space-y-1">
-          {steps.map((step, index) => (
-            <li key={index}>{step}</li>
-          ))}
-        </ol>
-      </div>
-
-      <div className="space-y-2 text-xs">
-        <div>
-          <p className="field-kicker">Likely Root Cause</p>
-          <p>{finding.ai_root_cause || finding.description || 'Manual review of the scanner alert is required.'}</p>
-        </div>
-
-        <div>
-          <p className="field-kicker">Triggered Fields</p>
-          <p>{triggeredFields.join(', ') || finding.affected_parameter || 'No specific field established.'}</p>
-        </div>
-
-        {(finding.request_evidence || finding.evidence) && (
-          <details>
-            <summary className="cursor-pointer font-semibold text-accent">Request / Raw Scanner Evidence</summary>
-            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {finding.request_evidence || finding.evidence}
-            </pre>
-          </details>
-        )}
-
-        {finding.response_evidence && (
-          <details>
-            <summary className="cursor-pointer font-semibold text-accent">Response Evidence</summary>
-            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {finding.response_evidence}
-            </pre>
-          </details>
-        )}
-
-        <div>
-          <p className="field-kicker">Remediation & Retest Guidance</p>
-          <p className="whitespace-pre-line">
-            {finding.ai_remediation || finding.remediation || 'Apply an appropriate fix and re-run the scan to verify.'}
+        <div className="border border-line bg-surface p-3 space-y-1 text-xs">
+          <p className="field-kicker">Captured Endpoint &amp; Input</p>
+          <p className="font-mono break-all">
+            <b>{finding.http_method || 'HTTP'}</b> {blank(finding.affected_url, 'No URL recorded')}
           </p>
+          <p><b>Parameter / Header:</b> {blank(finding.affected_parameter)}</p>
+          <p className="break-all"><b>Captured Payload:</b> {blank(finding.payload)}</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="field-kicker">
+            {aiSteps.length > 0 ? 'AI-Generated Reproduction Steps (Advisory)' : 'Evidence-Based Verification Guide'}
+          </p>
+          <ol className="list-decimal pl-5 space-y-1">
+            {steps.map((step, index) => (
+              <li key={index}>{step}</li>
+            ))}
+          </ol>
+        </div>
+
+        <div className="space-y-2 text-xs">
+          <div>
+            <p className="field-kicker">Likely Root Cause</p>
+            <p>{finding.ai_root_cause || finding.description || 'Manual review of the scanner alert is required.'}</p>
+          </div>
+
+          <div>
+            <p className="field-kicker">Triggered Fields</p>
+            <p>{triggeredFields.join(', ') || finding.affected_parameter || 'No specific field established.'}</p>
+          </div>
+
+          {(finding.request_evidence || finding.evidence) && (
+            <details>
+              <summary className="cursor-pointer font-semibold text-accent">Request / Raw Scanner Evidence</summary>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-surface p-2 font-mono text-xs">
+                {finding.request_evidence || finding.evidence}
+              </pre>
+            </details>
+          )}
+
+          {finding.response_evidence && (
+            <details>
+              <summary className="cursor-pointer font-semibold text-accent">Response Evidence</summary>
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-surface p-2 font-mono text-xs">
+                {finding.response_evidence}
+              </pre>
+            </details>
+          )}
+
+          <div>
+            <p className="field-kicker">Remediation &amp; Retest Guidance</p>
+            <p className="whitespace-pre-line">
+              {finding.ai_remediation || finding.remediation || 'Apply an appropriate fix and re-run the scan to verify.'}
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -281,7 +286,7 @@ export function AiPanel({ finding: f, notes = [] }) {
 
   return (
     <div className="mt-3 border border-accent/40 bg-surface/60">
-      <div className="flex flex-wrap items-center gap-2 border-b border-accent/40 bg-accent px-3 py-1.5 text-canvas">
+      <div className="flex flex-wrap items-center gap-2 border-b border-accent/40 px-3 py-1.5 text-canvas" style={{ background: 'linear-gradient(90deg, #713878 0%, #783859 450%, #6B263D 100%)' }}>
         <span className="text-xs font-semibold uppercase tracking-wide">AI Analysis</span>
         <span className="text-xs opacity-80">Advisory interpretation — assessor must verify</span>
         <span className="ml-auto text-xs opacity-90">
@@ -420,69 +425,139 @@ export function ReviewPanel({ findingId, reload, setError }) {
   };
 
   return (
-    <div className="review-panel mt-3 space-y-3 border-t border-line pt-3">
-      <div>
-        <p className="field-kicker">Human verification</p>
-        <p className="helper-text">
-          Verify the technical evidence before choosing a decision. Your decision, notes, and timestamp will be saved.
-        </p>
+    <div className="mt-3 border border-line bg-canvas">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent px-3 py-1.5 text-canvas">
+        <span className="text-xs font-semibold uppercase tracking-wide">
+          Human Verification
+        </span>
+        <span className="text-xs opacity-80">
+          Assessor decision — required for the final report
+        </span>
       </div>
 
-      <form onSubmit={submit} className="flex flex-wrap gap-2">
-        <select
-          className={`${inputCls} !w-auto`}
-          value={decision}
-          onChange={(e) => setDecision(e.target.value)}
-          disabled={busy}
-        >
-          {DECISIONS.map((d) => (
-            <option key={d} value={d}>{decisionLabels[d]}</option>
+      <div className="space-y-3 p-3">
+        <p className="text-xs text-ink/70">
+          Verify the technical evidence before choosing a decision. Your decision, notes, and timestamp will be saved.
+        </p>
+
+        <form onSubmit={submit} className="flex flex-wrap gap-2">
+          <select
+            className={`${inputCls} !w-auto`}
+            value={decision}
+            onChange={(e) => setDecision(e.target.value)}
+            disabled={busy}
+          >
+            {DECISIONS.map((d) => (
+              <option key={d} value={d}>{decisionLabels[d]}</option>
+            ))}
+          </select>
+
+          <select
+            className={`${inputCls} !w-auto`}
+            value={severity}
+            onChange={(e) => setSeverity(e.target.value)}
+            disabled={busy}
+          >
+            <option value="">Keep current severity</option>
+            {SEVERITIES.map((v) => (
+              <option key={v} value={v}>
+                {v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}
+              </option>
+            ))}
+          </select>
+
+          <input
+            className={`${inputCls} flex-1`}
+            placeholder="Verification notes (explain your decision)"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            required
+            minLength={2}
+            maxLength={5000}
+            disabled={busy}
+          />
+
+          <button className={btnCls} disabled={busy}>
+            {busy ? 'Saving review…' : 'Submit review'}
+          </button>
+        </form>
+
+        <div className="space-y-1">
+          <p className="field-kicker">Review history</p>
+          {reviews.length === 0 && (
+            <p className="text-xs text-ink/60">No reviews recorded yet.</p>
+          )}
+          {reviews.map((r) => (
+            <div key={r.id} className="border border-line p-2 text-xs">
+              <strong>{r.assessor_name || 'Assessor'}</strong>
+              <span> → {decisionLabels[r.decision] || r.decision}</span>
+              {r.remarks && <p className="mt-1">{r.remarks}</p>}
+              <span className="text-ink/50">
+                {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : 'Time not recorded'}
+              </span>
+            </div>
           ))}
-        </select>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-        <select
-          className={`${inputCls} !w-auto`}
-          value={severity}
-          onChange={(e) => setSeverity(e.target.value)}
-          disabled={busy}
-        >
-          <option value="">Keep current severity</option>
-          {SEVERITIES.map((v) => (
-            <option key={v} value={v}>
-              {v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}
-            </option>
-          ))}
-        </select>
+/* Render scanner-supplied prose as phase-grouped sections when it
+   contains "Phase: ..." markers; otherwise fall back to readable bullets.
+   The label is provided by the parent <summary>, so `kicker` is optional
+   and defaults to null to avoid duplicate headings. */
+function ScannerProse({ text, kicker = null }) {
+  if (!text) return null;
 
-        <input
-          className={`${inputCls} flex-1`}
-          placeholder="Verification notes (explain your decision)"
-          value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
-          required
-          minLength={2}
-          maxLength={5000}
-          disabled={busy}
-        />
+  const lines = String(text).split(/\r?\n/);
+  const sections = [];
+  let current = null;
+  const preamble = [];
 
-        <button className={btnCls} disabled={busy}>
-          {busy ? 'Saving review…' : 'Submit review'}
-        </button>
-      </form>
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const phaseMatch = line.match(/^Phase:\s*(.+)$/i);
+    if (phaseMatch) {
+      if (current) sections.push(current);
+      current = { phase: phaseMatch[1].trim(), items: [] };
+    } else if (current) {
+      current.items.push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+  if (current) sections.push(current);
 
-      <div className="space-y-1">
-        <p className="field-kicker">Review history</p>
-        {reviews.length === 0 && (
-          <p className="text-xs text-ink/60">No reviews recorded yet.</p>
-        )}
-        {reviews.map((r) => (
-          <div key={r.id} className="border border-line p-2 text-xs">
-            <strong>{r.assessor_name || 'Assessor'}</strong>
-            <span> → {decisionLabels[r.decision] || r.decision}</span>
-            {r.remarks && <p className="mt-1">{r.remarks}</p>}
-            <span className="text-ink/50">
-              {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : 'Time not recorded'}
-            </span>
+  const heading = kicker ? <span className="field-kicker">{kicker}</span> : null;
+
+  if (sections.length === 0) {
+    return (
+      <div>
+        {heading}
+        <ul className="scanner-prose-list">
+          {preamble.map((line, i) => <li key={i}>{line}</li>)}
+        </ul>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {heading}
+      {preamble.length > 0 && (
+        <ul className="scanner-prose-list">
+          {preamble.map((line, i) => <li key={i}>{line}</li>)}
+        </ul>
+      )}
+      <div className="scanner-phase-list">
+        {sections.map((section, si) => (
+          <div className="scanner-phase" key={si}>
+            <div className="scanner-phase-title">{section.phase}</div>
+            <ul className="scanner-prose-list">
+              {section.items.map((line, li) => <li key={li}>{line}</li>)}
+            </ul>
           </div>
         ))}
       </div>
@@ -538,7 +613,18 @@ export function FindingRow({
               <span className="finding-meta-pill">param: {f.affected_parameter}</span>
             )}
             {f.ai_explanation && (
-              <span className="finding-meta-pill">AI analyzed</span>
+              <span
+                className="finding-meta-pill finding-ai-strip"
+                title={`AI suggestion: ${f.ai_severity || '—'} · confidence: ${f.ai_confidence || '—'}`}
+              >
+                AI sev: {f.ai_severity || '—'}
+                {f.ai_severity && f.severity && f.ai_severity !== f.severity && (
+                  <span className="finding-ai-diff">≠ {f.severity}</span>
+                )}
+                {f.ai_confidence && (
+                  <span className="finding-ai-conf">{f.ai_confidence} conf.</span>
+                )}
+              </span>
             )}
             {f.review_count > 0 && (
               <span>{f.review_count} review(s)</span>
@@ -627,51 +713,9 @@ export function FindingRow({
                 </div>
               </div>
 
-              {f.description && (
-                <div>
-                  <span className="field-kicker">Scanner description</span>
-                  <p className="finding-prose">{f.description}</p>
-                </div>
-              )}
-
-              {f.remediation && (
-                <div>
-                  <span className="field-kicker">Scanner remediation</span>
-                  <p className="finding-prose">{f.remediation}</p>
-                </div>
-              )}
-
-              {(f.evidence || f.request_evidence || f.response_evidence || f.references_text) && (
-                <div className="finding-evidence-group space-y-2">
-                  {f.evidence && (
-                    <details>
-                      <summary>Scanner evidence</summary>
-                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.evidence}</pre>
-                    </details>
-                  )}
-                  {f.request_evidence && (
-                    <details>
-                      <summary>Request evidence (redacted)</summary>
-                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.request_evidence}</pre>
-                    </details>
-                  )}
-                  {f.response_evidence && (
-                    <details>
-                      <summary>Response evidence (redacted)</summary>
-                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.response_evidence}</pre>
-                    </details>
-                  )}
-                  {f.references_text && (
-                    <details>
-                      <summary>References</summary>
-                      <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{f.references_text}</pre>
-                    </details>
-                  )}
-                </div>
-              )}
-
+              {/* Controls moved up: they act as a toolbar for the whole card. */}
               {!archivedView && (
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap gap-2">
                   <button type="button" className={btnGhostCls} disabled={analyzing} onClick={onAnalyze}>
                     {analyzing ? 'Analyzing…' : f.ai_explanation ? 'Re-analyze with AI' : 'Analyze with AI'}
                   </button>
@@ -698,6 +742,54 @@ export function FindingRow({
 
               {!archivedView && showReview && (
                 <ReviewPanel findingId={f.id} reload={reload} setError={setError} />
+              )}
+
+              {/* Raw scanner input sits below the interpretation, collapsed. */}
+              {(f.description || f.remediation) && (
+                <div className="finding-evidence-group space-y-2">
+                  {f.description && (
+                    <details>
+                      <summary>Scanner description</summary>
+                      <ScannerProse text={f.description} />
+                    </details>
+                  )}
+                  {f.remediation && (
+                    <details>
+                      <summary>Scanner remediation</summary>
+                      <ScannerProse text={f.remediation} />
+                    </details>
+                  )}
+                </div>
+              )}
+
+              {(f.evidence || f.request_evidence || f.response_evidence || f.references_text) && (
+                <div className="finding-evidence-group space-y-2">
+                  <span className="field-kicker">Scanner evidence & references</span>
+                  {f.evidence && (
+                    <details>
+                      <summary>Scanner evidence</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.evidence}</pre>
+                    </details>
+                  )}
+                  {f.request_evidence && (
+                    <details>
+                      <summary>Request evidence (redacted)</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.request_evidence}</pre>
+                    </details>
+                  )}
+                  {f.response_evidence && (
+                    <details>
+                      <summary>Response evidence (redacted)</summary>
+                      <pre className="whitespace-pre-wrap max-h-56 overflow-auto">{f.response_evidence}</pre>
+                    </details>
+                  )}
+                  {f.references_text && (
+                    <details>
+                      <summary>References</summary>
+                      <pre className="whitespace-pre-wrap max-h-40 overflow-auto">{f.references_text}</pre>
+                    </details>
+                  )}
+                </div>
               )}
             </div>
           </td>

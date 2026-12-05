@@ -583,7 +583,7 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
                     : 'Checking target…'}
               </span>
             </span>
-            <button type="button" className="text-button" onClick={checkTargetStatus} title="Refresh target reachability">
+            <button type="button" className="text-button" onClick={checkTargetStatus} title="Refresh target reachability" color="color-accent">
               ↻
             </button>
           </div>
@@ -617,7 +617,7 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
               </select>
             </label>
             <button
-              className={btnGhostCls}
+              className={btnCls}
               disabled={targets.length === 0 || starting}
             >
               {starting ? 'Starting…' : 'Start scan'}
@@ -918,7 +918,7 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
             {scans.length > 0 && (
               <button
                 type="button"
-                className={btnGhostCls}
+                className={btnCls}
                 onClick={() => setShowManualForm((v) => !v)}
               >
                 {showManualForm ? 'Hide manual form' : '+ Add manual finding'}

@@ -1,6 +1,10 @@
-# VulneraLens: AI-Assisted Web Application Security Assessment Platform
+# VulneraLens
+
+### AI-Assisted Web Application Security Assessment Platform
 
 VulneraLens is a web-based security assessment platform that integrates reconnaissance and vulnerability scanning tools with AI-assisted analysis and a human verification workflow. It produces evidence-backed security assessment reports for authorized web applications.
+
+---
 
 ## Features
 
@@ -14,15 +18,20 @@ VulneraLens is a web-based security assessment platform that integrates reconnai
 - **Dashboard:** Displays database-driven assessment and finding statistics, including severity and category breakdowns.
 - **PDF Reports:** Generates assessment reports containing confirmed findings.
 - **Evidence Management:** Stores scan outputs and supporting evidence for assessment and review.
+- **User Management (Admin Only):** Administrators create accounts, change roles, and deactivate users. Self-registration is disabled.
+
+---
 
 ## Technology Stack
 
-- **Frontend:** React, Vite, Tailwind CSS
-- **Backend:** Node.js, Express
-- **Database:** MySQL/MariaDB
-- **Security Tools:** Nmap, OWASP ZAP, Nikto
-- **Containerization:** Docker and Docker Compose
-- **AI Integration:** Configured AI provider
+| Component        | Technology                |
+| ---------------- | ------------------------- |
+| Frontend         | React, Vite, Tailwind CSS |
+| Backend          | Node.js, Express          |
+| Database         | MySQL/MariaDB             |
+| Security Tools   | Nmap, OWASP ZAP, Nikto    |
+| Containerization | Docker and Docker Compose |
+| AI Integration   | Configured AI provider    |
 
 ---
 
@@ -37,7 +46,7 @@ Install the following applications:
 - [XAMPP](https://www.apachefriends.org/)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 - [Nmap](https://nmap.org/download.html)
-- Git
+- [Git](https://git-scm.com/)
 
 Clone the repository and open the project folder in VS Code.
 
@@ -45,14 +54,14 @@ Clone the repository and open the project folder in VS Code.
 
 Open a terminal in the project root directory.
 
-Install backend dependencies:
+**Install backend dependencies:**
 
 ```powershell
 cd backend
 npm install
 ```
 
-Install frontend dependencies:
+**Install frontend dependencies:**
 
 ```powershell
 cd ../frontend
@@ -76,9 +85,42 @@ cd backend
 copy .env.example .env
 ```
 
-Configure the necessary database credentials, AI provider settings, and other environment variables.
+Open `backend/.env` and configure the following variables:
 
-**Important:** Never commit your `.env` file or actual API keys to GitHub.
+| Environment Variable         | Description                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `DB_HOST`, `DB_PORT`         | MySQL connection host and port                                                                                     |
+| `DB_NAME`                    | Database name (default: `vulneralens_db`)                                                                          |
+| `DB_USER`, `DB_PASSWORD`     | Database credentials (XAMPP defaults: `root` and empty password)                                                   |
+| `JWT_SECRET`                 | Long, random secret string. The backend refuses to start if missing, too short, or set to the default placeholder. |
+| `ADMIN_NAME`                 | Initial administrator's name                                                                                       |
+| `ADMIN_EMAIL`                | Initial administrator's email                                                                                      |
+| `ADMIN_PASSWORD`             | Initial administrator's password (8–72 characters)                                                                 |
+| `DVWA_TARGET_URL`            | Authorized DVWA target URL                                                                                         |
+| `DVWA_USER`, `DVWA_PASSWORD` | DVWA login credentials                                                                                             |
+| `DVWA_SECURITY`              | DVWA security level                                                                                                |
+| `ZAP_API_URL`                | ZAP API endpoint (default: `http://127.0.0.1:8090`)                                                                |
+| `ZAP_API_KEY`                | ZAP API key, if configured                                                                                         |
+| `AI_PROVIDER`                | Selected AI provider                                                                                               |
+| Provider-specific keys       | API credentials and configuration for the selected AI provider                                                     |
+
+**Database defaults:**
+
+```env
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=vulneralens_db
+DB_USER=root
+DB_PASSWORD=
+```
+
+**Important:**
+
+- `JWT_SECRET` must be a secure random string.
+- `ADMIN_PASSWORD` must be 8–72 characters.
+- Only `localhost`, `127.0.0.1`, and `dvwa` hosts are accepted by target scope checks.
+- Refer to `.env.example` for AI provider configuration.
+- Never commit your `.env` file or actual API keys to GitHub.
 
 ## 3. Initialize the Database
 
@@ -91,19 +133,69 @@ cd backend
 npm run db:init
 ```
 
-To test the database connection:
+This creates the configured database if it does not exist and applies `schema.sql`.
+
+The initialization script is idempotent. It is safe to re-run and also applies new `ALTER TABLE` additions to an existing schema.
+
+**Test the database connection:**
 
 ```powershell
 npm run db:test
 ```
 
-Database initialization is generally a one-time setup step. Do not repeatedly initialize an existing database without checking what the script does, as it may affect existing data.
+## 4. Seed the First Administrator
+
+Self-registration is disabled. The first administrator must be created using the seed script.
+
+In `backend/.env`, configure:
+
+```env
+ADMIN_NAME=Your Name
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=YourSecurePassword
+```
+
+The administrator password must contain 8–72 characters.
+
+Run:
+
+```powershell
+cd backend
+npm run db:seed
+```
+
+Expected output:
+
+```text
+OK: administrator "<ADMIN_EMAIL>" created (user #1).
+```
+
+The seed script is idempotent. If any user already exists, it prints:
+
+```text
+SKIP: N user(s) already exist
+```
+
+It will not create another administrator when users are already present.
+
+Once the first administrator exists:
+
+1. Sign in using the administrator account.
+2. Navigate to **Administration → Users**.
+3. Click **+ Add assessor** to create additional accounts.
+4. Relay each new account's initial password to its user through a separate secure channel.
 
 ---
 
 # Starting VulneraLens
 
-Our current development workflow uses XAMPP for MySQL, Docker for DVWA and OWASP ZAP, and local Node.js development servers for the backend and frontend.
+Our current development workflow uses:
+
+- **XAMPP:** MySQL database.
+- **Docker:** DVWA and OWASP ZAP.
+- **VS Code / Windows:** Backend and frontend development servers.
+
+Follow these steps whenever you want to run VulneraLens.
 
 ## Step 1. Start XAMPP MySQL
 
@@ -121,7 +213,7 @@ Our current development workflow uses XAMPP for MySQL, Docker for DVWA and OWASP
 
 Open VS Code and navigate to the project root directory.
 
-In Terminal 1, run:
+In **Terminal 1**, run:
 
 ```powershell
 docker compose up -d dvwa zap
@@ -148,16 +240,17 @@ Keep this terminal running.
 
 ## Step 5. Start the Frontend
 
-Open another terminal by clicking the **+** icon in the VS Code terminal panel.
-
-Run:
+1. Open another terminal by clicking the **+** icon in the VS Code terminal panel.
+2. Run:
 
 ```powershell
 cd frontend
 npm run dev
 ```
 
-Wait for Vite to display its local development address.
+3. Wait for Vite to display its local development address.
+
+Keep this terminal running as well.
 
 ## Step 6. Open VulneraLens
 
@@ -165,7 +258,7 @@ Open your browser and navigate to:
 
 **http://localhost:5173**
 
-Sign in using your account credentials.
+Sign in using your administrator or assessor account credentials.
 
 VulneraLens should now be ready to use.
 
@@ -213,14 +306,88 @@ This stops the containers without deleting them or their persistent data.
 
 1. Open XAMPP Control Panel.
 2. Click **Stop** beside MySQL.
+3. Confirm that MySQL is no longer running.
 
-You can now close VS Code and Docker Desktop and shut down your computer.
+## Step 5. Quit Docker Desktop
+
+1. Find the Docker icon in the Windows system tray.
+2. Right-click the Docker icon.
+3. Select **Quit Docker Desktop**.
+4. Wait for Docker Desktop to close.
+
+## Step 6. Close Applications
+
+Once everything has stopped:
+
+- Close VS Code.
+- Close any remaining project terminals.
+- Shut down your computer or laptop.
+
+---
+
+# Saving and Pushing Changes to GitHub
+
+Before finishing your work, you can upload your latest committed changes to your GitHub repository.
+
+Open a new VS Code terminal and make sure you are in the project root:
+
+```powershell
+cd C:\xampp\htdocs\VulneraLens
+```
+
+## Step 1. Check Your Changes
+
+```powershell
+git status
+```
+
+Review the files that have been modified, added, or deleted.
+
+## Step 2. Stage Your Changes
+
+```powershell
+git add -A
+```
+
+This stages your project changes for committing.
+
+## Step 3. Commit Your Changes
+
+```powershell
+git commit -m "Describe your changes"
+```
+
+Replace the message with a short description of what you implemented or fixed.
+
+Example:
+
+```powershell
+git commit -m "Improve assessment interface and scanner workflow"
+```
+
+## Step 4. Push to GitHub
+
+```powershell
+git push
+```
+
+Wait for Git to finish uploading your changes.
+
+**Important:**
+
+Do not commit:
+
+- `.env` files containing credentials or API keys.
+- Database backup files.
+- Generated scan evidence or reports that are excluded by the project's `.gitignore`.
+
+A successful `git push` uploads committed code to GitHub. It does not back up your local MySQL database.
 
 ---
 
 # Important Notes
 
-### Docker Compose
+## Docker Compose
 
 For the current local development workflow, use:
 
@@ -228,9 +395,11 @@ For the current local development workflow, use:
 docker compose up -d dvwa zap
 ```
 
-Do not use `docker compose up -d` as your normal startup command. That starts every service defined in Docker Compose, including services that we currently run locally through Windows and XAMPP.
+Do not use `docker compose up -d` as your normal startup command.
 
-### Preserving Data
+That command starts every service defined in Docker Compose, including the database, backend, and frontend containers that we currently run separately through XAMPP and Windows.
+
+## Preserving Data
 
 Use:
 
@@ -246,27 +415,60 @@ docker compose down -v
 
 The `-v` option can remove persistent Docker volumes and delete stored data.
 
-### Application Addresses
+Do not delete the XAMPP `data` folder or recreate the database to resolve ordinary connection problems.
 
-| Component | Address |
-|---|---|
+## User Accounts and Access
+
+- Self-registration is disabled.
+- All accounts are created by an administrator through **Administration → Users**.
+- The first administrator must be created using `npm run db:seed`.
+- If the `users` table is empty and no administrator has been seeded, nobody can sign in.
+
+**User roles:**
+
+| Role          | Permissions                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| Administrator | Can create assessments, run scans, review findings, export reports, manage users, and access the audit log. |
+| Assessor      | Can create assessments, run scans, review findings, and export reports.                                     |
+
+Additional access rules:
+
+- Deactivated accounts are rejected on their next API request, even if they hold a valid JWT.
+- The last active administrator cannot be deactivated or demoted.
+
+## Application Addresses
+
+| Component            | Address               |
+| -------------------- | --------------------- |
 | VulneraLens Frontend | http://localhost:5173 |
-| Backend API | http://127.0.0.1:5050 |
-| DVWA Testing Target | http://127.0.0.1:8080 |
-| OWASP ZAP API | http://127.0.0.1:8090 |
+| Backend API          | http://127.0.0.1:5050 |
+| DVWA Testing Target  | http://127.0.0.1:8080 |
+| OWASP ZAP API        | http://127.0.0.1:8090 |
 
 ---
 
 # Quick Command Reference
 
-| Task | Command |
-|---|---|
-| Start DVWA and ZAP | `docker compose up -d dvwa zap` |
-| Start Backend | `cd backend` → `npm run dev` |
-| Start Frontend | `cd frontend` → `npm run dev` |
-| Stop Backend/Frontend | `Ctrl + C` in each terminal |
-| Stop DVWA and ZAP | `docker compose stop dvwa zap` |
-| Restart stopped containers | `docker compose start dvwa zap` |
-| Test Database Connection | `cd backend` → `npm run db:test` |
+| Task                               | Command                          |
+| ---------------------------------- | -------------------------------- |
+| Start DVWA and ZAP                 | `docker compose up -d dvwa zap`  |
+| Start Backend                      | `cd backend` → `npm run dev`     |
+| Start Frontend                     | `cd frontend` → `npm run dev`    |
+| Stop Backend / Frontend            | `Ctrl + C` in each terminal      |
+| Stop DVWA and ZAP                  | `docker compose stop dvwa zap`   |
+| Restart stopped containers         | `docker compose start dvwa zap`  |
+| Initialize database / apply schema | `cd backend` → `npm run db:init` |
+| Seed first administrator           | `cd backend` → `npm run db:seed` |
+| Test database connection           | `cd backend` → `npm run db:test` |
+| Check Git changes                  | `git status`                     |
+| Stage changes                      | `git add -A`                     |
+| Commit changes                     | `git commit -m "Your message"`   |
+| Push changes                       | `git push`                       |
 
-**Reminder:** Always use VulneraLens only against authorized testing targets. The platform's scope enforcement is intended to prevent unauthorized scanning.
+---
+
+## Security Reminder
+
+Always use VulneraLens only against authorized testing targets.
+
+The platform's scope enforcement is designed to restrict scanning to approved targets. Never use the scanners against systems without proper authorization.
