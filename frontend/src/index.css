@@ -543,3 +543,71 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
 .scanner-prose-list li + li {
   margin-top: 3px;
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Confirmation modal                                                 */
+/* ------------------------------------------------------------------ */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(51, 45, 48, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+}
+
+.modal-panel {
+  background: #FBF9F5;
+  border: 1px solid #D3C7B8;
+  width: 100%;
+  max-width: 460px;
+  box-shadow: 0 8px 24px rgba(51, 45, 48, 0.18);
+}
+
+.modal-heading {
+  padding: 16px 18px;
+  border-bottom: 1px solid #E4DCD2;
+}
+
+.modal-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #332D30;
+}
+
+.modal-body {
+  padding: 16px 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #51484A;
+}
+
+.modal-body p { margin: 0; }
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid #E4DCD2;
+  background: #F4F0EA;
+}
+
+.modal-danger-btn {
+  border: 1px solid #8A3434;
+  background: #8A3434;
+  color: #FBF9F5;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: opacity .15s;
+}
+
+.modal-danger-btn:hover { opacity: 0.9; }
+.modal-danger-btn:disabled { opacity: 0.5; cursor: not-allowed; }

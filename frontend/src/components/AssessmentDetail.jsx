@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, downloadReport } from '../api.js';
 import { Badge, btnCls, btnGhostCls, ErrorMsg, inputCls } from './ui.jsx';
 import { AiPanel, ArchiveIcon, CancelIcon, ChevronIcon, FindingRow, RestoreIcon, ReviewPanel, SEVERITIES, WalkthroughPanel } from './FindingPanels.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -99,7 +100,7 @@ export default function AssessmentDetail({ assessment, section = 'overview' }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Dashboard overview (mostly unchanged)                                     */
+/*  Dashboard overview                                                        */
 /* -------------------------------------------------------------------------- */
 
 function DashboardSection({ dashboard, scans, findings, targets }) {
@@ -250,7 +251,6 @@ function DashboardSection({ dashboard, scans, findings, targets }) {
   );
 }
 
-/* ScanLog in the dashboard overview now reuses the shared ToolRunTimeline */
 function ScanLog({ scanId }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
@@ -298,7 +298,7 @@ function Summary({ label, value, detail }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Reports (unchanged)                                                       */
+/*  Reports                                                                   */
 /* -------------------------------------------------------------------------- */
 
 function Reports({ assessment, findings, onExport }) {
@@ -358,10 +358,8 @@ function Section({ title, children }) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Scans                                                                     */
+/*  Tool-run timeline (shared)                                                */
 /* -------------------------------------------------------------------------- */
-
-/* --- Shared tool-run timeline (used by Scans and DashboardSection) --- */
 
 function ToolRunTimeline({ runs, compact = false }) {
   if (!runs?.length) return null;
@@ -424,9 +422,12 @@ function ToolRunTimeline({ runs, compact = false }) {
   );
 }
 
-/* --- The rebuilt Scans page --- */
+/* -------------------------------------------------------------------------- */
+/*  Scans                                                                     */
+/* -------------------------------------------------------------------------- */
 
 function Scans({ assessmentId, targets, scans, reload, setError }) {
+  const confirm = useConfirm();
   const [scanner, setScanner] = useState('all');
   const [expandedScan, setExpandedScan] = useState(null);
   const [scanDetails, setScanDetails] = useState({});
@@ -460,8 +461,20 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   }, [scanArchiveView, assessmentId, scans, setError]);
 
   async function archiveScan(scan) {
+    const isArchiving = !scanArchiveView;
+    const ok = await confirm({
+      title: isArchiving ? 'Archive scan run?' : 'Restore scan run?',
+      message: `${isArchiving ? 'Archive' : 'Restore'} scan #${scan.id} (${scan.scanner_type})?`,
+      detail: isArchiving
+        ? 'The scan and its evidence will be retained but removed from the active list.'
+        : 'The scan will be returned to the active scan list.',
+      confirmLabel: isArchiving ? 'Archive' : 'Restore',
+      destructive: isArchiving,
+    });
+    if (!ok) return;
+
     try {
-      await api(`/scans/${scan.id}/${scanArchiveView ? 'restore' : 'archive'}`, { method: 'POST' });
+      await api(`/scans/${scan.id}/${isArchiving ? 'archive' : 'restore'}`, { method: 'POST' });
       setScanList((prev) => prev.filter((x) => x.id !== scan.id));
       reload();
     } catch (e) {
@@ -470,6 +483,16 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   }
 
   async function cancelScan(scanId) {
+    const ok = await confirm({
+      title: 'Cancel running scan?',
+      message: `Cancel scan #${scanId}?`,
+      detail: 'The scan will stop and any partial results already recorded will be preserved.',
+      confirmLabel: 'Cancel scan',
+      cancelLabel: 'Keep running',
+      destructive: true,
+    });
+    if (!ok) return;
+
     try {
       await api(`/scans/${scanId}/cancel`, { method: 'POST' });
       reload();
@@ -543,9 +566,21 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
     }
   }
 
+  const targetReachable = targetStatus?.status === 'reachable';
+  const startDisabled = targets.length === 0 || starting || !targetReachable;
+  const startTitle =
+    targets.length === 0
+      ? 'No configured target is linked to this assessment'
+      : targetStatus?.status === 'unreachable'
+        ? 'Target is unreachable — check that the DVWA container is running'
+        : targetStatus?.status === 'invalid_scope'
+          ? 'Configured target is out of scope'
+          : !targetReachable
+            ? 'Checking target reachability…'
+            : undefined;
+
   return (
     <div className="space-y-6">
-      {/* ---- Start-scan panel ---- */}
       <section className="panel">
         <div className="panel-heading">
           <div>
@@ -583,7 +618,7 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
                     : 'Checking target…'}
               </span>
             </span>
-            <button type="button" className="text-button" onClick={checkTargetStatus} title="Refresh target reachability" color="color-accent">
+            <button type="button" className="text-button" onClick={checkTargetStatus} title="Refresh target reachability">
               ↻
             </button>
           </div>
@@ -618,11 +653,23 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
             </label>
             <button
               className={btnCls}
-              disabled={targets.length === 0 || starting}
+              disabled={startDisabled}
+              title={startTitle}
             >
               {starting ? 'Starting…' : 'Start scan'}
             </button>
           </form>
+
+          {!startDisabled && !targetReachable && targets.length > 0 && (
+            <p className="text-xs text-ink/60">
+              Start scan is disabled until the target is reachable. Use ↻ above to re-check.
+            </p>
+          )}
+          {startDisabled && targets.length > 0 && !targetReachable && (
+            <p className="text-xs text-ink/60">
+              Start scan is disabled until the target is reachable. Use ↻ above to re-check after starting DVWA.
+            </p>
+          )}
 
           <details className="text-sm">
             <summary className="cursor-pointer font-semibold">Tool information and limitations</summary>
@@ -637,7 +684,6 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
         </div>
       </section>
 
-      {/* ---- Scan activity table ---- */}
       <section className="panel">
         <div className="panel-heading">
           <div>
@@ -671,7 +717,7 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
                 <th>Target</th>
                 <th>Status</th>
                 <th>Timing</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -707,7 +753,6 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
   );
 }
 
-/* A scan row plus its (optional) full-width detail row beneath it */
 function FragmentRow({ scan, isOpen, isLive, archiveView, onToggle, onCancel, onArchive, detail }) {
   return (
     <>
@@ -748,7 +793,7 @@ function FragmentRow({ scan, isOpen, isLive, archiveView, onToggle, onCancel, on
           )}
         </td>
         <td>
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center gap-1.5">
             {!archiveView && isLive && (
               <button
                 type="button"
@@ -798,10 +843,11 @@ function FragmentRow({ scan, isOpen, isLive, archiveView, onToggle, onCancel, on
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Findings — aligned with Scan Activity table + readable detail view        */
+/*  Findings                                                                  */
 /* -------------------------------------------------------------------------- */
 
 function Findings({ scans, findings, targetOrigin, reload, setError }) {
+  const confirm = useConfirm();
   const empty = { scan_id: '', title: '', severity: 'info', affected_url: '', description: '', evidence: '', remediation: '' };
   const [form, setForm] = useState(empty);
   const [showManualForm, setShowManualForm] = useState(false);
@@ -845,6 +891,15 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
   }
 
   async function archiveFinding(fid) {
+    const ok = await confirm({
+      title: 'Archive finding?',
+      message: 'Archive this finding?',
+      detail: 'It will be removed from the active findings list but its review history and audit trail will be preserved.',
+      confirmLabel: 'Archive',
+      destructive: true,
+    });
+    if (!ok) return;
+
     setBusyId(fid);
     try {
       await api(`/findings/${fid}/archive`, { method: 'POST' });
@@ -968,7 +1023,7 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
                 <th>Severity</th>
                 <th>Status</th>
                 <th>Source</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>

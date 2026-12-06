@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 import { Badge, btnCls, btnGhostCls, ErrorMsg, Field, inputCls } from './ui.jsx';
 
 const STATUSES = ['draft', 'in_progress', 'completed'];
@@ -43,6 +44,7 @@ function RestoreIcon() {
 }
 
 export default function Assessments({ user, onOpen }) {
+  const confirm = useConfirm();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -99,7 +101,14 @@ export default function Assessments({ user, onOpen }) {
   }
 
   async function archive(a) {
-    if (!window.confirm(`Archive "${a.name}"? All assessment data will be retained.`)) return;
+    const ok = await confirm({
+      title: 'Archive assessment?',
+      message: `Archive "${a.name}"?`,
+      detail: 'All assessment data will be retained and can be restored later from the archive.',
+      confirmLabel: 'Archive',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
       await api(`/assessments/${a.id}/archive`, { method: 'POST' });
       await load();

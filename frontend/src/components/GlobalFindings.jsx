@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 import { ErrorMsg, inputCls } from './ui.jsx';
 import { FindingRow, SEVERITIES } from './FindingPanels.jsx';
 
 const PAGE_SIZE = 25;
 
 export default function GlobalFindings() {
+  const confirm = useConfirm();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -42,9 +44,21 @@ export default function GlobalFindings() {
   }, [load]);
 
   async function toggleArchive(f) {
+    const isArchiving = !archived;
+    const ok = await confirm({
+      title: isArchiving ? 'Archive finding?' : 'Restore finding?',
+      message: `${isArchiving ? 'Archive' : 'Restore'} "${f.title}"?`,
+      detail: isArchiving
+        ? 'It will be removed from the active findings list but its review history and audit trail will be preserved.'
+        : 'The finding will return to the active findings list.',
+      confirmLabel: isArchiving ? 'Archive' : 'Restore',
+      destructive: isArchiving,
+    });
+    if (!ok) return;
+
     setBusyId(f.id);
     try {
-      await api(`/findings/${f.id}/${archived ? 'restore' : 'archive'}`, { method: 'POST' });
+      await api(`/findings/${f.id}/${isArchiving ? 'archive' : 'restore'}`, { method: 'POST' });
       if (expandedId === f.id) setExpandedId(null);
       await load();
     } catch (e) {
@@ -155,7 +169,7 @@ export default function GlobalFindings() {
                   <th>Severity</th>
                   <th>Status</th>
                   <th>Source</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>

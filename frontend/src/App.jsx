@@ -8,8 +8,10 @@ import GlobalFindings from './components/GlobalFindings.jsx';
 import GlobalReports from './components/GlobalReports.jsx';
 import TrafficHistory from './components/TrafficHistory.jsx';
 import Targets from './components/Targets.jsx';
+import AccountSettings from './components/AccountSettings.jsx';
+import { ConfirmProvider, useConfirm } from './components/ConfirmDialog.jsx';
 import { Badge, btnCls, btnGhostCls, Field, inputCls } from './components/ui.jsx';
-import { DeactivateIcon, ReactivateIcon } from './components/ui.jsx';
+import { DeactivateIcon, ReactivateIcon, SettingsIcon, LogoutIcon } from './components/ui.jsx';
 
 const NAV = [
   {
@@ -39,7 +41,22 @@ const ASSESSMENT_TABS = [
   ['assessment-reports', 'Reports'],
 ];
 
+const VALID_SECTIONS = [
+  'dashboard', 'assessments', 'targets', 'findings', 'reports', 'traffic',
+  'users', 'audit', 'settings',
+  'overview', 'assessment-scans', 'assessment-findings', 'assessment-reports',
+];
+
 export default function App() {
+  return (
+    <ConfirmProvider>
+      <AppInner />
+    </ConfirmProvider>
+  );
+}
+
+function AppInner() {
+  const confirm = useConfirm();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()));
   const [selected, setSelected] = useState(null);
@@ -57,8 +74,9 @@ export default function App() {
   useEffect(() => {
     const syncHistory = (event) => {
       const state = event.state || {};
-      const nextSection = state.vlSection || (window.location.hash.replace(/^#/, '').startsWith('assessment-') ? 'overview' : window.location.hash.replace(/^#/, '')) || 'dashboard';
-      setSection(['dashboard','assessments','targets','findings','reports','traffic','users','audit','overview','assessment-scans','assessment-findings','assessment-reports'].includes(nextSection) ? nextSection : 'dashboard');
+      const hash = window.location.hash.replace(/^#/, '');
+      const nextSection = state.vlSection || (hash.startsWith('assessment-') ? 'overview' : hash) || 'dashboard';
+      setSection(VALID_SECTIONS.includes(nextSection) ? nextSection : 'dashboard');
       setSelected(state.vlAssessment && typeof state.vlAssessment === 'object' ? state.vlAssessment : null);
     };
     window.addEventListener('popstate', syncHistory);
@@ -92,12 +110,22 @@ export default function App() {
     setSelected(null);
   }
 
+  async function confirmLogout() {
+    const ok = await confirm({
+      title: 'Sign out?',
+      message: 'You will need to sign in again to continue.',
+      confirmLabel: 'Sign out',
+      cancelLabel: 'Stay signed in',
+    });
+    if (ok) await logout();
+  }
+
   function navigate(key) {
     setSection(key);
     try { window.history.pushState({ vlSection: key, vlAssessment: null }, '', `#${key}`); } catch { /* ignore history errors */ }
 
     if (
-      ['assessments', 'targets', 'dashboard', 'findings', 'reports', 'traffic', 'users', 'audit'].includes(key)
+      ['assessments', 'targets', 'dashboard', 'findings', 'reports', 'traffic', 'users', 'audit', 'settings'].includes(key)
     ) {
       setSelected(null);
     }
@@ -130,7 +158,9 @@ export default function App() {
         'assessment-findings': 'Assessment Findings',
         'assessment-reports': 'Assessment Reports',
       }[section])
-    : activeSection?.[1] || 'Dashboard';
+    : section === 'settings'
+      ? 'Account Settings'
+      : activeSection?.[1] || 'Dashboard';
 
   const adminOnly = ['users', 'audit'].includes(section);
 
@@ -194,11 +224,20 @@ export default function App() {
 
             <button
               className="signout"
-              onClick={logout}
+              onClick={() => navigate('settings')}
+              title="Account settings"
+              aria-label="Account settings"
+            >
+              <SettingsIcon />
+            </button>
+
+            <button
+              className="signout"
+              onClick={confirmLogout}
               title="Sign out"
               aria-label="Sign out"
             >
-              ↗
+              <LogoutIcon />
             </button>
           </div>
         </div>
@@ -264,6 +303,7 @@ export default function App() {
                       traffic: 'Review HTTP requests and responses captured by the ZAP proxy.',
                       users: 'Manage platform accounts and access roles.',
                       audit: 'Review recorded AI analysis and assessor decisions.',
+                      settings: 'Update your display name and change your password.',
                     }[section] || '')}
               </p>
             </div>
@@ -293,6 +333,8 @@ export default function App() {
             <div className="notice">
               Administrator access is required to view this section.
             </div>
+          ) : section === 'settings' ? (
+            <AccountSettings user={user} onUpdate={setUser} />
           ) : section === 'users' || section === 'audit' ? (
             <Administration section={section} currentUserId={user?.id} />
           ) : section === 'dashboard' ? (
@@ -346,6 +388,7 @@ export default function App() {
 }
 
 function Administration({ section, currentUserId }) {
+  const confirm = useConfirm();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -438,12 +481,22 @@ function Administration({ section, currentUserId }) {
 
   async function toggleDeactivation(u) {
     if (busyId) return;
-    const verb = u.deactivated_at ? 'Reactivate' : 'Deactivate';
-    if (!window.confirm(`${verb} "${u.name}"?`)) return;
+    const isDeactivating = !u.deactivated_at;
+
+    const ok = await confirm({
+      title: isDeactivating ? 'Deactivate account?' : 'Reactivate account?',
+      message: `${isDeactivating ? 'Deactivate' : 'Reactivate'} "${u.name}"?`,
+      detail: isDeactivating
+        ? 'The user will be signed out on their next request and cannot sign in until reactivated.'
+        : 'The user will be able to sign in again immediately.',
+      confirmLabel: isDeactivating ? 'Deactivate' : 'Reactivate',
+      destructive: isDeactivating,
+    });
+    if (!ok) return;
 
     setBusyId(u.id);
     try {
-      await api(`/admin/users/${u.id}/${u.deactivated_at ? 'reactivate' : 'deactivate'}`, {
+      await api(`/admin/users/${u.id}/${isDeactivating ? 'deactivate' : 'reactivate'}`, {
         method: 'POST',
       });
       await load();
@@ -457,8 +510,18 @@ function Administration({ section, currentUserId }) {
   async function toggleRole(u) {
     if (busyId) return;
     const nextRole = u.role === 'administrator' ? 'assessor' : 'administrator';
-    const verb = nextRole === 'administrator' ? 'Promote' : 'Demote';
-    if (!window.confirm(`${verb} "${u.name}" to ${nextRole}?`)) return;
+    const promoting = nextRole === 'administrator';
+
+    const ok = await confirm({
+      title: promoting ? 'Promote to administrator?' : 'Demote to assessor?',
+      message: `${promoting ? 'Promote' : 'Demote'} "${u.name}" to ${nextRole}?`,
+      detail: promoting
+        ? 'This grants full access, including user management and the audit log.'
+        : 'This removes access to the Users and Audit Log sections.',
+      confirmLabel: promoting ? 'Promote' : 'Demote',
+      destructive: !promoting,
+    });
+    if (!ok) return;
 
     setBusyId(u.id);
     try {
