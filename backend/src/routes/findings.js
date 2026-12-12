@@ -24,9 +24,13 @@ router.get('/', authorize('administrator', 'assessor'), async (req, res) => {
   }
 
   try {
-    const conditions = [
-      archived ? 'f.archived_at IS NOT NULL' : 'f.archived_at IS NULL',
-    ];
+    const conditions = archived
+      ? ['f.archived_at IS NOT NULL']
+      : [
+          'f.archived_at IS NULL',
+          '(s.id IS NULL OR s.archived_at IS NULL)',
+          '(a.id IS NULL OR a.archived_at IS NULL)',
+        ];
     const params = [];
 
     if (assessmentId !== null) {

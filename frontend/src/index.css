@@ -133,7 +133,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .sev-critical { background: #7E1E2D; }.sev-high { background: #B84A4A; }.sev-medium { background: #C38A35; }.sev-low { background: #A9A044; }.sev-info { background: #87939B; }
 .severity-track { grid-column: 2 / 4; height: 4px; margin-top: -4px; background: #EAE3DA; }
 .severity-track i { display: block; height: 100%; background: #8A5366; }
-.verification-summary { display: grid; grid-template-columns: repeat(3,1fr); padding: 19px 18px 15px; }
+.verification-summary { display: grid; grid-template-columns: repeat(4,1fr); padding: 19px 18px 15px; }
 .verification-summary div { display: flex; flex-direction: column; gap: 5px; border-right: 1px solid #E4DCD2; padding-left: 13px; }
 .verification-summary div:first-child { padding-left: 0; }.verification-summary div:last-child { border: 0; }
 .verification-summary strong { font-family: Georgia,serif; font-size: 25px; font-weight: 500; }
@@ -232,6 +232,8 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
  .main-area { margin-left:0; }.topbar { height:48px; padding:0 14px; }.topbar-user { display:none; }.page-content { padding:22px 14px 35px; }
  .page-heading { align-items:flex-start; flex-direction:column; }.page-heading h1 { font-size:25px; }.dashboard-columns { grid-template-columns:1fr; }
  .summary-item { padding:12px; }.summary-item strong { font-size:23px; }.scope-boundary { grid-template-columns:1fr; }.scope-boundary div+div { border-left:0; border-top:1px solid #E4DCD2; }
+ .verification-summary { grid-template-columns:repeat(2,1fr); gap:10px 0; }
+ .verification-summary div:nth-child(2) { border-right:0; }
  .report-summary div { min-width:0; flex:1; padding:13px; }.report-finding { align-items:flex-start; flex-wrap:wrap; }.report-finding span { width:100%; }
 }
 
@@ -487,6 +489,21 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
   color: #332D30;
   font-size: 12px;
   font-weight: 600;
+}
+
+.pagination-btn {
+  padding: 5px 10px;
+  border: 1px solid #D3C7B8;
+  background: #FBF9F5;
+  color: #6B263D;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.pagination-btn:hover:not(:disabled) {
+  background: #6B263D;
+  border-color: #6B263D;
+  color: #FBF9F5;
 }
 
 /* ------------------------------------------------------------------ */

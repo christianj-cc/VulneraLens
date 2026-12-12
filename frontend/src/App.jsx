@@ -22,7 +22,7 @@ const NAV = [
       ['targets', 'Targets & Scope', '◎'],
       ['findings', 'Findings', '⚑'],
       ['reports', 'Reports', '▧'],
-      ['traffic', 'Traffic History', '↔'],
+      //['traffic', 'Traffic History', '↔'],
     ],
   },
   {

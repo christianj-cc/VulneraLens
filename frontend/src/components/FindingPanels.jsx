@@ -635,7 +635,7 @@ export function FindingRow({
         <td><Badge value={f.status} /></td>
         <td className="text-xs">{f.source_tool || f.scanner_type || 'Scan'}</td>
         <td>
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center gap-1.5">
             {!archivedView && (
               <>
                 <button
@@ -796,5 +796,54 @@ export function FindingRow({
         </tr>
       )}
     </>
+  );
+}
+
+export function Pagination({ page, totalPages, totalItems, pageSize, onPageChange, position = 'bottom' }) {
+  if (totalItems === 0 || totalPages <= 1) return null;
+  const start = (page - 1) * pageSize + 1;
+  const end = Math.min(totalItems, page * pageSize);
+  const borderClass = position === 'top' ? 'border-b' : 'border-t';
+
+  return (
+    <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 ${borderClass} border-line bg-canvas/40 text-xs`}>
+      <span className="text-ink/70">
+        Showing <b>{start}–{end}</b> of <b>{totalItems}</b> · Page <b>{page}</b> of <b>{totalPages}</b>
+      </span>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          className="pagination-btn"
+          disabled={page <= 1}
+          onClick={() => onPageChange(1)}
+        >
+          « First
+        </button>
+        <button
+          type="button"
+          className="pagination-btn"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          ‹ Prev
+        </button>
+        <button
+          type="button"
+          className="pagination-btn"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+        >
+          Next ›
+        </button>
+        <button
+          type="button"
+          className="pagination-btn"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(totalPages)}
+        >
+          Last »
+        </button>
+      </div>
+    </div>
   );
 }

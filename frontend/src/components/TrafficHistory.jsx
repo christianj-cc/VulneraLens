@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
-import { btnCls, btnGhostCls, inputCls } from './ui.jsx';
+import { btnCls, inputCls } from './ui.jsx';
+import { Pagination } from './FindingPanels.jsx';
+
+const PAGE_SIZE = 25;
 
 const display = (value) => {
   if (value === null || value === undefined || value === '') return 'Not available';
@@ -14,7 +17,8 @@ export default function TrafficHistory() {
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [selected, setSelected] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(null);
+  const [page, setPage] = useState(1);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -68,13 +72,17 @@ export default function TrafficHistory() {
     });
   }, [messages, search, methodFilter, statusFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visible = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   return (
     <div className="traffic-history space-y-4">
       <section className="panel">
         <div className="panel-heading">
           <div>
             <h2>HTTP Traffic History</h2>
-            <p>Requests and responses captured by the ZAP proxy (cookies, tokens, and credentials redacted).</p>
+            <p>Raw HTTP requests and responses captured by the OWASP ZAP proxy during scans (cookies, tokens, and credentials redacted).</p>
           </div>
 
           <button className={btnCls} onClick={loadHistory} disabled={loading}>
@@ -82,18 +90,18 @@ export default function TrafficHistory() {
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2 items-center p-4 border-b border-line">
+        <div className="flex flex-wrap gap-2 items-center p-4 border-b border-line bg-canvas/40">
           <input
             type="search"
             placeholder="Search URL, headers, or body…"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); setSelectedKey(null); }}
             className={`${inputCls} !w-64`}
           />
           <select
             className={`${inputCls} !w-auto`}
             value={methodFilter}
-            onChange={(e) => setMethodFilter(e.target.value)}
+            onChange={(e) => { setMethodFilter(e.target.value); setPage(1); setSelectedKey(null); }}
           >
             <option value="all">All methods</option>
             {methods.map((method) => (
@@ -103,7 +111,7 @@ export default function TrafficHistory() {
           <select
             className={`${inputCls} !w-auto`}
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); setSelectedKey(null); }}
           >
             <option value="all">All status codes</option>
             <option value="2xx">2xx Success</option>
@@ -136,32 +144,75 @@ export default function TrafficHistory() {
                   <th>URL</th>
                   <th>Status</th>
                   <th>Time</th>
-                  <th></th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((m, index) => (
-                  <tr key={m.id ?? index}>
-                    <td className="primary-cell">{m.method || '—'}</td>
-                    <td style={{ maxWidth: 420, wordBreak: 'break-word' }} className="font-mono text-xs">
-                      {m.url || '—'}
-                    </td>
-                    <td>{m.statusCode ?? m.status ?? '—'}</td>
-                    <td>
-                      {m.timestamp
-                        ? new Date(Number(m.timestamp)).toLocaleString()
-                        : '—'}
-                    </td>
-                    <td>
-                      <button
-                        className="text-button"
-                        onClick={() => setSelected(m)}
-                      >
-                        Inspect →
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {visible.map((m, index) => {
+                  const rowKey = m.id ?? `${safePage}-${index}-${m.url}`;
+                  const isOpen = selectedKey === rowKey;
+                  return (
+                    <Fragment key={rowKey}>
+                      <tr className={isOpen ? 'is-open' : undefined}>
+                        <td className="primary-cell">{m.method || '—'}</td>
+                        <td style={{ maxWidth: 460, wordBreak: 'break-word' }} className="font-mono text-xs">
+                          {m.url || '—'}
+                        </td>
+                        <td>{m.statusCode ?? m.status ?? '—'}</td>
+                        <td className="text-xs whitespace-nowrap">
+                          {m.timestamp
+                            ? new Date(Number(m.timestamp)).toLocaleString()
+                            : '—'}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => setSelectedKey(isOpen ? null : rowKey)}
+                          >
+                            {isOpen ? 'Hide' : 'Inspect →'}
+                          </button>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr className="detail-row">
+                          <td colSpan="5">
+                            <div className="space-y-3 text-xs">
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <div>
+                                  <p className="field-kicker">Request Headers</p>
+                                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono">
+                                    {display(m.requestHeader)}
+                                  </pre>
+                                </div>
+                                <div>
+                                  <p className="field-kicker">Response Headers (Status: {display(m.statusCode ?? m.status)})</p>
+                                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono">
+                                    {display(m.responseHeader)}
+                                  </pre>
+                                </div>
+                              </div>
+
+                              <div>
+                                <p className="field-kicker">Request Body</p>
+                                <pre className="max-h-40 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono">
+                                  {display(m.requestBody)}
+                                </pre>
+                              </div>
+
+                              <div>
+                                <p className="field-kicker">Response Body</p>
+                                <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono">
+                                  {display(m.responseBody)}
+                                </pre>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
                 {!filtered.length && !loading && (
                   <tr>
                     <td colSpan="5" className="empty-cell">
@@ -175,56 +226,17 @@ export default function TrafficHistory() {
             </table>
           </div>
         )}
+
+        {!loading && (
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={filtered.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={(next) => { setPage(next); setSelectedKey(null); }}
+          />
+        )}
       </section>
-
-      {selected && (
-        <section className="panel traffic-detail p-4 space-y-3">
-          <div className="panel-heading !p-0 !pb-3">
-            <div>
-              <h2>Traffic Details</h2>
-              <p className="font-mono">{selected.method || 'HTTP'} · {selected.url || 'Unknown URL'}</p>
-            </div>
-            <button className="text-button" onClick={() => setSelected(null)}>
-              Close ✕
-            </button>
-          </div>
-
-          <div>
-            <p className="field-kicker">Request Headers</p>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {display(selected.requestHeader)}
-            </pre>
-          </div>
-
-          <div>
-            <p className="field-kicker">Request Body</p>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {display(selected.requestBody)}
-            </pre>
-          </div>
-
-          <div>
-            <p className="field-kicker">Response Status</p>
-            <pre className="border border-line bg-canvas p-2 font-mono text-xs">
-              {display(selected.statusCode ?? selected.status)}
-            </pre>
-          </div>
-
-          <div>
-            <p className="field-kicker">Response Headers</p>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {display(selected.responseHeader)}
-            </pre>
-          </div>
-
-          <div>
-            <p className="field-kicker">Response Body</p>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap border border-line bg-canvas p-2 font-mono text-xs">
-              {display(selected.responseBody)}
-            </pre>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

@@ -515,7 +515,11 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
     for (const f of findings) {
       if (confirmedBySev[f.severity] !== undefined) confirmedBySev[f.severity] += 1;
     }
-    const totalAllFindings = statusCounts.reduce((sum, r) => sum + Number(r.count || 0), 0);
+    const statusTotals = { open: 0, confirmed: 0, false_positive: 0, mitigated: 0 };
+    for (const r of statusCounts) {
+      if (statusTotals[r.status] !== undefined) statusTotals[r.status] = Number(r.count || 0);
+    }
+    const totalAllFindings = Object.values(statusTotals).reduce((sum, c) => sum + c, 0);
 
     // Build the PDF in memory before sending the response.
     const pdfBuffer = await new Promise((resolve, reject) => {
@@ -559,10 +563,34 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
 
       sectionTitle('Executive Summary (Confirmed Findings)');
       doc.fontSize(10).text(
-        `Confirmed findings included in report: ${findings.length} of ${totalAllFindings} total active findings (${totalAllFindings - findings.length} pending/rejected/mitigated excluded).`
+        `Confirmed findings included in report: ${findings.length} of ${totalAllFindings} total active findings (Pending: ${statusTotals.open} | Rejected: ${statusTotals.false_positive} | Mitigated: ${statusTotals.mitigated}).`
       );
       doc.text(
         `Severity breakdown — Critical: ${confirmedBySev.critical} | High: ${confirmedBySev.high} | Medium: ${confirmedBySev.medium} | Low: ${confirmedBySev.low} | Info: ${confirmedBySev.info}`
+      );
+
+      sectionTitle('Assessment Methodology & Framework References');
+      doc.fontSize(9).text(
+        'This assessment followed an authorized, non-destructive lab testing workflow:'
+      );
+      doc.text(
+        '1. Scope Definition: Testing strictly limited to the authorized DVWA target boundary (ALLOWED_TARGET_HOSTS).'
+      );
+      doc.text(
+        '2. Reconnaissance & Discovery: DNS address resolution and Nmap service/port enumeration.'
+      );
+      doc.text(
+        '3. Automated Web & Server Scanning: Authenticated OWASP ZAP spider + active scan and Nikto server checks.'
+      );
+      doc.text(
+        '4. AI-Assisted Triage: Sensitive credentials/cookies redacted prior to advisory AI explanation and remediation guidance.'
+      );
+      doc.text(
+        '5. Human Verification & Reporting: Every finding requires assessor validation before inclusion in this confirmed-only report.'
+      );
+      doc.moveDown(0.2);
+      doc.text(
+        'Framework References: OWASP Top 10 (2021), OWASP Web Security Testing Guide (WSTG v4.2), MITRE CWE, and NIST SP 800-115.'
       );
 
       sectionTitle('Scan Summary');

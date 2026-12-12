@@ -146,6 +146,10 @@ export default function GlobalDashboard() {
               <strong>{countFindings('false_positive')}</strong>
               <span>Rejected</span>
             </div>
+            <div>
+              <strong>{countFindings('mitigated')}</strong>
+              <span>Mitigated</span>
+            </div>
           </div>
 
           <div className="workflow-note">

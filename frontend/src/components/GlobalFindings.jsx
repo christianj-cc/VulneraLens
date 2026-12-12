@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useConfirm } from './ConfirmDialog.jsx';
 import { ErrorMsg, inputCls } from './ui.jsx';
-import { FindingRow, SEVERITIES } from './FindingPanels.jsx';
+import { FindingRow, Pagination, SEVERITIES } from './FindingPanels.jsx';
 
 const PAGE_SIZE = 25;
 
@@ -21,7 +21,8 @@ export default function GlobalFindings() {
   const [filter, setFilter] = useState('');
   const [sevFilter, setSevFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     try {
@@ -39,7 +40,7 @@ export default function GlobalFindings() {
     setExpandedId(null);
     setRecreate(null);
     setReviewing(null);
-    setLimit(PAGE_SIZE);
+    setPage(1);
     load();
   }, [load]);
 
@@ -87,19 +88,33 @@ export default function GlobalFindings() {
     setter(currentPanel === fid ? null : fid);
   }
 
+  const sources = useMemo(() => {
+    const set = new Set(items.map((f) => f.source_tool || f.scanner_type || 'Scan').filter(Boolean));
+    return Array.from(set).sort();
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const term = filter.trim().toLowerCase();
     return items.filter((f) => {
       if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
       if (statusFilter !== 'all' && f.status !== statusFilter) return false;
+      const src = f.source_tool || f.scanner_type || 'Scan';
+      if (sourceFilter !== 'all' && src !== sourceFilter) return false;
       if (!term) return true;
-      return `${f.title || ''} ${f.assessment_name || ''} ${f.affected_url || ''} ${f.affected_parameter || ''} ${f.description || ''} ${f.source_tool || ''}`
+      return `${f.title || ''} ${f.assessment_name || ''} ${f.affected_url || ''} ${f.affected_parameter || ''} ${f.description || ''} ${src}`
         .toLowerCase()
         .includes(term);
     });
-  }, [items, filter, sevFilter, statusFilter]);
+  }, [items, filter, sevFilter, statusFilter, sourceFilter]);
 
-  const visibleItems = filteredItems.slice(0, limit);
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visibleItems = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  function handlePageChange(next) {
+    setPage(next);
+    setExpandedId(null);
+  }
 
   return (
     <div className="space-y-6">
@@ -130,12 +145,12 @@ export default function GlobalFindings() {
             className={`${inputCls} !w-64`}
             placeholder="Search title, assessment, URL, param…"
             value={filter}
-            onChange={(e) => { setFilter(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setFilter(e.target.value); setPage(1); }}
           />
           <select
             className={`${inputCls} !w-auto`}
             value={sevFilter}
-            onChange={(e) => { setSevFilter(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setSevFilter(e.target.value); setPage(1); }}
           >
             <option value="all">All severities</option>
             {SEVERITIES.map((s) => (
@@ -147,7 +162,7 @@ export default function GlobalFindings() {
           <select
             className={`${inputCls} !w-auto`}
             value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
           >
             <option value="all">All statuses</option>
             <option value="open">Pending Review</option>
@@ -155,7 +170,28 @@ export default function GlobalFindings() {
             <option value="false_positive">Rejected</option>
             <option value="mitigated">Mitigated</option>
           </select>
+          <select
+            className={`${inputCls} !w-auto`}
+            value={sourceFilter}
+            onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }}
+          >
+            <option value="all">All sources</option>
+            {sources.map((src) => (
+              <option key={src} value={src}>{src}</option>
+            ))}
+          </select>
         </div>
+
+        {!loading && (
+          <Pagination
+            position="top"
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={filteredItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+          />
+        )}
 
         <div className="table-wrap">
           {loading ? (
@@ -206,15 +242,15 @@ export default function GlobalFindings() {
           )}
         </div>
 
-        {!loading && filteredItems.length > limit && (
-          <div className="flex justify-center p-4 border-t border-line">
-            <button
-              className="text-button border border-line bg-surface px-4 py-2"
-              onClick={() => setLimit((n) => n + PAGE_SIZE)}
-            >
-              Show more findings ({filteredItems.length - limit} remaining)
-            </button>
-          </div>
+        {!loading && (
+          <Pagination
+            position="bottom"
+            page={safePage}
+            totalPages={totalPages}
+            totalItems={filteredItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+          />
         )}
       </section>
     </div>

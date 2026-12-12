@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, downloadReport } from '../api.js';
 import { Badge, btnCls, btnGhostCls, ErrorMsg, inputCls } from './ui.jsx';
-import { AiPanel, ArchiveIcon, CancelIcon, ChevronIcon, FindingRow, RestoreIcon, ReviewPanel, SEVERITIES, WalkthroughPanel } from './FindingPanels.jsx';
+import { AiPanel, ArchiveIcon, CancelIcon, ChevronIcon, FindingRow, Pagination, RestoreIcon, ReviewPanel, SEVERITIES, WalkthroughPanel } from './FindingPanels.jsx';
 import { useConfirm } from './ConfirmDialog.jsx';
 
 const PAGE_SIZE = 25;
@@ -107,6 +107,7 @@ function DashboardSection({ dashboard, scans, findings, targets }) {
   const pending = dashboard.byStatus.open || 0;
   const confirmed = dashboard.byStatus.confirmed || 0;
   const rejected = dashboard.byStatus.false_positive || 0;
+  const mitigated = dashboard.byStatus.mitigated || 0;
 
   return (
     <>
@@ -152,6 +153,7 @@ function DashboardSection({ dashboard, scans, findings, targets }) {
             <div><strong>{pending}</strong><span>Pending review</span></div>
             <div><strong>{confirmed}</strong><span>Confirmed</span></div>
             <div><strong>{rejected}</strong><span>Rejected</span></div>
+            <div><strong>{mitigated}</strong><span>Mitigated</span></div>
           </div>
           <div className="workflow-note">
             <b>Human decision required</b>
@@ -860,7 +862,8 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
   const [search, setSearch] = useState('');
   const [sevFilter, setSevFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [page, setPage] = useState(1);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -917,19 +920,33 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
     setter(currentPanel === fid ? null : fid);
   }
 
+  const sources = useMemo(() => {
+    const set = new Set(findings.map((f) => f.source_tool || f.scanner_type || 'Scan').filter(Boolean));
+    return Array.from(set).sort();
+  }, [findings]);
+
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return findings.filter((f) => {
       if (sevFilter !== 'all' && f.severity !== sevFilter) return false;
       if (statusFilter !== 'all' && f.status !== statusFilter) return false;
+      const src = f.source_tool || f.scanner_type || 'Scan';
+      if (sourceFilter !== 'all' && src !== sourceFilter) return false;
       if (!term) return true;
-      return `${f.title || ''} ${f.affected_url || ''} ${f.affected_parameter || ''} ${f.description || ''} ${f.source_tool || ''}`
+      return `${f.title || ''} ${f.affected_url || ''} ${f.affected_parameter || ''} ${f.description || ''} ${src}`
         .toLowerCase()
         .includes(term);
     });
-  }, [findings, search, sevFilter, statusFilter]);
+  }, [findings, search, sevFilter, statusFilter, sourceFilter]);
 
-  const visible = filtered.slice(0, limit);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const visible = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  function handlePageChange(next) {
+    setPage(next);
+    setExpandedId(null);
+  }
 
   return (
     <div className="space-y-6">
@@ -987,12 +1004,12 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
             className={`${inputCls} !w-64`}
             placeholder="Search title, URL, parameter…"
             value={search}
-            onChange={(e) => { setSearch(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />
           <select
             className={`${inputCls} !w-auto`}
             value={sevFilter}
-            onChange={(e) => { setSevFilter(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setSevFilter(e.target.value); setPage(1); }}
           >
             <option value="all">All severities</option>
             {SEVERITIES.map((s) => (
@@ -1004,7 +1021,7 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
           <select
             className={`${inputCls} !w-auto`}
             value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setLimit(PAGE_SIZE); }}
+            onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
           >
             <option value="all">All statuses</option>
             <option value="open">Pending Review</option>
@@ -1012,7 +1029,26 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
             <option value="false_positive">Rejected</option>
             <option value="mitigated">Mitigated</option>
           </select>
+          <select
+            className={`${inputCls} !w-auto`}
+            value={sourceFilter}
+            onChange={(e) => { setSourceFilter(e.target.value); setPage(1); }}
+          >
+            <option value="all">All sources</option>
+            {sources.map((src) => (
+              <option key={src} value={src}>{src}</option>
+            ))}
+          </select>
         </div>
+
+        <Pagination
+          position="top"
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={handlePageChange}
+        />
 
         <div className="table-wrap">
           <table className="data-table">
@@ -1058,16 +1094,14 @@ function Findings({ scans, findings, targetOrigin, reload, setError }) {
           </table>
         </div>
 
-        {filtered.length > limit && (
-          <div className="flex justify-center p-4 border-t border-line">
-            <button
-              className="text-button border border-line bg-surface px-4 py-2"
-              onClick={() => setLimit((n) => n + PAGE_SIZE)}
-            >
-              Show more findings ({filtered.length - limit} remaining)
-            </button>
-          </div>
-        )}
+        <Pagination
+          position="bottom"
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={filtered.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={handlePageChange}
+        />
       </section>
     </div>
   );
