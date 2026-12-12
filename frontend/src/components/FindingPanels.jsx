@@ -180,100 +180,191 @@ function buildFallbackSteps(finding, moduleUrl) {
   ];
 }
 
-export function WalkthroughPanel({ finding, fallbackOrigin = 'http://127.0.0.1:8080' }) {
+function buildVerificationCommand(finding, moduleUrl) {
+  const tool = String(finding.source_tool || '').toLowerCase();
+  const targetUrl = String(finding.affected_url || moduleUrl || '').trim();
+
+  if (tool === 'nmap' || String(finding.category || '').toLowerCase() === 'network_service') {
+    const hostPortMatch = targetUrl.match(/^(?:https?:\/\/)?([^/:]+)(?::(\d+))?/i);
+    const host = hostPortMatch?.[1] || '127.0.0.1';
+    const port = hostPortMatch?.[2];
+    return port ? `nmap -sV -p ${port} ${host}` : `nmap -sV ${host}`;
+  }
+
+  if (tool === 'dns') {
+    const hostMatch = targetUrl.match(/^(?:https?:\/\/)?([^/:]+)/i);
+    const host = hostMatch?.[1] || '127.0.0.1';
+    return `nslookup ${host}`;
+  }
+
+  if (!targetUrl) return '';
+
+  const method = String(finding.http_method || 'GET').toUpperCase();
+  const safeUrl = targetUrl.replace(/"/g, '\\"');
+  const param = String(finding.affected_parameter || '').trim();
+  const payload = String(finding.payload || '').trim();
+  const isHeaderCheck = /header|cookie|x-frame|csp|content-security|hsts|server|x-powered/i.test(
+    `${finding.title || ''} ${finding.category || ''}`
+  );
+
+  const parts = ['curl', isHeaderCheck ? '-sS -D - -o /dev/null' : '-i -sS'];
+  if (method !== 'GET') parts.push(`-X ${method}`);
+  parts.push('-b "PHPSESSID=<your_dvwa_session>; security=low"');
+
+  if (method === 'POST' && param && payload) {
+    const encoded = `${param}=${payload}`.replace(/"/g, '\\"');
+    parts.push(`--data-urlencode "${encoded}"`);
+  }
+
+  parts.push(`"${safeUrl}"`);
+  return parts.join(' ');
+}
+
+function buildConfirmationCue(finding) {
+  const responseSnippet = String(finding.response_evidence || '')
+    .split(/\r?\n/)
+    .find((line) => line.trim());
+  if (responseSnippet) {
+    return `Look for the captured response indicator in DVWA or curl output: ${responseSnippet.trim().slice(0, 180)}`;
+  }
+
+  const evidenceSnippet = String(finding.evidence || '')
+    .split(/\r?\n/)
+    .find((line) => line.trim());
+  if (evidenceSnippet) {
+    return `Verify against the recorded scanner indicator: ${evidenceSnippet.trim().slice(0, 180)}`;
+  }
+
+  const cat = String(finding.category || '').toLowerCase();
+  if (cat.includes('sql')) {
+    return 'Confirmed if the response shows database error text, unexpected rows, or timing/boolean differences compared to normal input.';
+  }
+  if (cat.includes('xss')) {
+    return 'Confirmed if your test input is reflected unencoded in the HTML response or executes in the browser.';
+  }
+  if (cat.includes('header') || cat.includes('configuration')) {
+    return 'Confirmed if the HTTP response headers show the missing security directive or exposed server banner.';
+  }
+  return 'Confirmed if repeating the request under identical DVWA conditions reproduces the same response status, header, or behavior shown in the row evidence.';
+}
+
+export function WalkthroughPanel({ finding, fallbackOrigin = 'http://127.0.0.1:8080', onClose }) {
+  const [copied, setCopied] = useState(false);
   const moduleUrl = getDvwaModuleUrl(finding, fallbackOrigin);
   const aiSteps = parseStoredList(finding.ai_reproduction_steps);
   const steps = aiSteps.length > 0 ? aiSteps : buildFallbackSteps(finding, moduleUrl);
   const triggeredFields = parseStoredList(finding.ai_triggered_fields);
+  const verifyCmd = buildVerificationCommand(finding, moduleUrl);
+  const confirmationCue = buildConfirmationCue(finding);
+  const hasAiAnalysis = Boolean(finding.ai_explanation);
+
+  async function copyCommand() {
+    if (!verifyCmd || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(verifyCmd);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  }
 
   return (
     <div className="mt-3 border border-line bg-canvas">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent px-3 py-1.5 text-canvas">
         <span className="text-xs font-semibold uppercase tracking-wide">
-          Reproduction &amp; Verification Walkthrough
+          Recreate Vulnerability
+        </span>
+        <span className="border border-canvas/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
+          {aiSteps.length > 0 ? 'AI-Assisted (Advisory)' : 'Evidence-Based'}
         </span>
         <span className="text-xs opacity-80">
-          Manual verification guide — authorized DVWA lab use only
+          Authorized DVWA lab verification only
         </span>
-        {moduleUrl && (
-          <a
-            className="ml-auto inline-flex items-center gap-1 border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
-            href={moduleUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open affected DVWA page ↗
-          </a>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {moduleUrl && (
+            <a
+              className="inline-flex items-center gap-1 border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
+              href={moduleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open affected DVWA page ↗
+            </a>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
+              onClick={onClose}
+            >
+              Close
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="space-y-3 p-3 text-sm">
-        <p className="text-xs text-ink/70">
-          Steps below rely strictly on captured scan evidence and AI guidance without inventing payloads.
-        </p>
-
-        <div className="border border-line bg-surface p-3 space-y-1 text-xs">
-          <p className="field-kicker">Captured Endpoint &amp; Input</p>
-          <p className="font-mono break-all">
-            <b>{finding.http_method || 'HTTP'}</b> {blank(finding.affected_url, 'No URL recorded')}
-          </p>
-          <p><b>Parameter / Header:</b> {blank(finding.affected_parameter)}</p>
-          <p className="break-all"><b>Captured Payload:</b> {blank(finding.payload)}</p>
-        </div>
+        {verifyCmd && (
+          <div className="border border-line bg-surface p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="field-kicker">Verification Command (Captured Target Only)</p>
+              <button
+                type="button"
+                className="border border-line bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink hover:bg-accent hover:text-canvas transition-colors"
+                onClick={copyCommand}
+              >
+                {copied ? 'Copied' : 'Copy command'}
+              </button>
+            </div>
+            <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-ink">
+              {verifyCmd}
+            </pre>
+            {verifyCmd.startsWith('curl') && (
+              <p className="text-[11px] text-ink/60">
+                Replace <code className="font-mono">&lt;your_dvwa_session&gt;</code> with your active DVWA browser cookie if authentication is required.
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="space-y-1.5">
-          <p className="field-kicker">
-            {aiSteps.length > 0 ? 'AI-Generated Reproduction Steps (Advisory)' : 'Evidence-Based Verification Guide'}
-          </p>
-          <ol className="list-decimal pl-5 space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="field-kicker">
+              {aiSteps.length > 0 ? 'AI-Assisted Verification Steps (Advisory)' : 'Evidence-Based Verification Steps'}
+            </p>
+            {!hasAiAnalysis && (
+              <span className="text-[11px] text-ink/60">
+                Tip: Run <b>Analyze with AI</b> for tailored reproduction steps.
+              </span>
+            )}
+          </div>
+
+          {hasAiAnalysis && (finding.ai_affected_location || triggeredFields.length > 0) && (
+            <p className="text-xs text-ink/75">
+              <b>AI target focus:</b>{' '}
+              <span className="font-mono">{finding.ai_affected_location || finding.affected_url}</span>
+              {triggeredFields.length > 0 && ` · Fields: ${triggeredFields.join(', ')}`}
+            </p>
+          )}
+
+          <ol className="list-decimal pl-5 space-y-1 text-xs leading-relaxed">
             {steps.map((step, index) => (
               <li key={index}>{step}</li>
             ))}
           </ol>
         </div>
 
-        <div className="space-y-2 text-xs">
-          <div>
-            <p className="field-kicker">Likely Root Cause</p>
-            <p>{finding.ai_root_cause || finding.description || 'Manual review of the scanner alert is required.'}</p>
-          </div>
-
-          <div>
-            <p className="field-kicker">Triggered Fields</p>
-            <p>{triggeredFields.join(', ') || finding.affected_parameter || 'No specific field established.'}</p>
-          </div>
-
-          {(finding.request_evidence || finding.evidence) && (
-            <details>
-              <summary className="cursor-pointer font-semibold text-accent">Request / Raw Scanner Evidence</summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-surface p-2 font-mono text-xs">
-                {finding.request_evidence || finding.evidence}
-              </pre>
-            </details>
-          )}
-
-          {finding.response_evidence && (
-            <details>
-              <summary className="cursor-pointer font-semibold text-accent">Response Evidence</summary>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap border border-line bg-surface p-2 font-mono text-xs">
-                {finding.response_evidence}
-              </pre>
-            </details>
-          )}
-
-          <div>
-            <p className="field-kicker">Remediation &amp; Retest Guidance</p>
-            <p className="whitespace-pre-line">
-              {finding.ai_remediation || finding.remediation || 'Apply an appropriate fix and re-run the scan to verify.'}
-            </p>
-          </div>
+        <div className="border-t border-line/70 pt-2 text-xs">
+          <p className="field-kicker">What Confirms This</p>
+          <p className="mt-0.5 text-ink/85">{confirmationCue}</p>
         </div>
       </div>
     </div>
   );
 }
 
-export function AiPanel({ finding: f, notes = [] }) {
+export function AiPanel({ finding: f, notes = [], onClose }) {
   const offline = f.ai_model === 'offline-template';
   const steps = String(f.ai_remediation || '')
     .split('\n')
@@ -289,10 +380,21 @@ export function AiPanel({ finding: f, notes = [] }) {
       <div className="flex flex-wrap items-center gap-2 border-b border-accent/40 px-3 py-1.5 text-canvas" style={{ background: 'linear-gradient(90deg, #713878 0%, #783859 450%, #6B263D 100%)' }}>
         <span className="text-xs font-semibold uppercase tracking-wide">AI Analysis</span>
         <span className="text-xs opacity-80">Advisory interpretation — assessor must verify</span>
-        <span className="ml-auto text-xs opacity-90">
-          {offline ? 'Offline template' : f.ai_model || 'model not recorded'}
-          {when && ` · ${when}`}
-        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <span className="text-xs opacity-90">
+            {offline ? 'Offline template' : f.ai_model || 'model not recorded'}
+            {when && ` · ${when}`}
+          </span>
+          {onClose && (
+            <button
+              type="button"
+              className="border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
+              onClick={onClose}
+            >
+              Hide
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="space-y-3 p-3 text-sm">
@@ -325,25 +427,25 @@ export function AiPanel({ finding: f, notes = [] }) {
         )}
 
         <div>
-          <p className="field-kicker">Affected location & triggered fields</p>
-          <p className="mt-0.5">{f.ai_affected_location || f.affected_url || 'Location not established from evidence'}</p>
+          <p className="field-kicker">Affected location &amp; triggered fields</p>
+          <p className="mt-0.5 font-mono text-xs break-all">
+            {f.ai_affected_location || f.affected_url || 'Location not established from evidence'}
+          </p>
           {triggered.length > 0 ? (
-            <ul className="mt-1 list-disc pl-5 text-xs">
-              {triggered.map((field, i) => <li key={i}><code>{field}</code></li>)}
-            </ul>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {triggered.map((field, i) => (
+                <code
+                  key={i}
+                  className="border border-line bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink"
+                >
+                  {field}
+                </code>
+              ))}
+            </div>
           ) : (
-            <p className="text-xs text-ink/60">No specific triggered field established.</p>
+            <p className="mt-0.5 text-xs text-ink/60">No specific triggered field established.</p>
           )}
         </div>
-
-        {reproSteps.length > 0 && (
-          <div>
-            <p className="field-kicker">AI reproduction guidance</p>
-            <ol className="mt-1 list-decimal space-y-1 pl-5 text-xs">
-              {reproSteps.map((step, i) => <li key={i}>{step}</li>)}
-            </ol>
-          </div>
-        )}
 
         <div className="severity-comparison">
           <span className="field-kicker">Severity comparison</span>
@@ -371,12 +473,25 @@ export function AiPanel({ finding: f, notes = [] }) {
             </ol>
           </div>
         )}
+
+        {reproSteps.length > 0 && (
+          <p className="border-t border-line/70 pt-2 text-[11px] text-ink/70">
+            Step-by-step verification and copyable lab commands are available under <b>Recreate vulnerability</b>.
+          </p>
+        )}
       </div>
     </div>
   );
 }
 
-export function ReviewPanel({ findingId, reload, setError }) {
+const QUICK_REMARK_TEMPLATES = [
+  { label: 'Verified in DVWA', text: 'Verified manually in DVWA using the captured request/response evidence.' },
+  { label: 'Not reproducible / FP', text: 'Could not reproduce manually against DVWA; marked as false positive.' },
+  { label: 'Mitigated & retested', text: 'Control adjusted and retested against DVWA; issue no longer reproduces.' },
+  { label: 'Info baseline accepted', text: 'Reviewed informational output against local lab scope; accepted as baseline.' },
+];
+
+export function ReviewPanel({ findingId, finding, reload, setError, onClose }) {
   const [reviews, setReviews] = useState([]);
   const [decision, setDecision] = useState('confirmed');
   const [remarks, setRemarks] = useState('');
@@ -424,6 +539,19 @@ export function ReviewPanel({ findingId, reload, setError }) {
     mitigated: 'Mark as mitigated',
   };
 
+  const canApplyAiSeverity =
+    Boolean(finding?.ai_severity) && finding.ai_severity !== finding?.severity;
+  const aiSevLabel =
+    finding?.ai_severity === 'info'
+      ? 'Informational'
+      : finding?.ai_severity
+        ? finding.ai_severity[0].toUpperCase() + finding.ai_severity.slice(1)
+        : '';
+  const aiClassMeta = finding?.ai_classification
+    ? CLASSIFICATION_META[finding.ai_classification]
+    : null;
+  const hasAi = Boolean(finding?.ai_explanation);
+
   return (
     <div className="mt-3 border border-line bg-canvas">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent px-3 py-1.5 text-canvas">
@@ -431,44 +559,109 @@ export function ReviewPanel({ findingId, reload, setError }) {
           Human Verification
         </span>
         <span className="text-xs opacity-80">
-          Assessor decision — required for the final report
+          Assessor decision — required before final PDF export counts this finding
         </span>
+        {onClose && (
+          <button
+            type="button"
+            className="ml-auto border border-canvas/40 px-2 py-0.5 text-xs font-semibold text-canvas hover:bg-canvas/10"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        )}
       </div>
 
       <div className="space-y-3 p-3">
         <p className="text-xs text-ink/70">
-          Verify the technical evidence before choosing a decision. Your decision, notes, and timestamp will be saved.
+          Verify technical evidence before finalizing. Decision, severity override, and notes are logged.
         </p>
 
-        <form onSubmit={submit} className="flex flex-wrap gap-2">
-          <select
-            className={`${inputCls} !w-auto`}
-            value={decision}
-            onChange={(e) => setDecision(e.target.value)}
-            disabled={busy}
-          >
-            {DECISIONS.map((d) => (
-              <option key={d} value={d}>{decisionLabels[d]}</option>
-            ))}
-          </select>
+        {finding && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border border-line bg-surface px-2.5 py-2 text-xs">
+            <span className="flex items-center gap-1.5">
+              <span className="field-kicker !m-0">Finding status</span>
+              <Badge value={finding.status || 'open'} />
+            </span>
 
-          <select
-            className={`${inputCls} !w-auto`}
-            value={severity}
-            onChange={(e) => setSeverity(e.target.value)}
-            disabled={busy}
-          >
-            <option value="">Keep current severity</option>
-            {SEVERITIES.map((v) => (
-              <option key={v} value={v}>
-                {v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}
-              </option>
-            ))}
-          </select>
+            <span className="flex items-center gap-1.5">
+              <span className="field-kicker !m-0">Severity (no AI)</span>
+              <Badge kind="severity" value={finding.severity} />
+            </span>
 
-          <input
-            className={`${inputCls} flex-1`}
-            placeholder="Verification notes (explain your decision)"
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span className="field-kicker !m-0">Severity (with AI)</span>
+              {finding.ai_severity ? (
+                <>
+                  <Badge kind="severity" value={finding.ai_severity} />
+                  {aiClassMeta && (
+                    <span className={`inline-block px-2 py-0.5 text-xs font-semibold ${aiClassMeta.cls}`}>
+                      {aiClassMeta.label}
+                    </span>
+                  )}
+                  {finding.ai_severity !== finding.severity ? (
+                    <span className="text-ink/70">(differs from recorded)</span>
+                  ) : (
+                    <span className="text-ink/60">(matches)</span>
+                  )}
+                  {finding.ai_model === 'offline-template' && (
+                    <span className="text-ink/60">· offline template</span>
+                  )}
+                </>
+              ) : hasAi ? (
+                <span className="text-ink/70">Analyzed (no AI severity recorded)</span>
+              ) : (
+                <span className="inline-block px-2 py-0.5 text-xs font-semibold status-muted">
+                  Not analyzed
+                </span>
+              )}
+            </span>
+          </div>
+        )}
+
+        <form onSubmit={submit} className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className={`${inputCls} !w-auto`}
+              value={decision}
+              onChange={(e) => setDecision(e.target.value)}
+              disabled={busy}
+            >
+              {DECISIONS.map((d) => (
+                <option key={d} value={d}>{decisionLabels[d]}</option>
+              ))}
+            </select>
+
+            <select
+              className={`${inputCls} !w-auto`}
+              value={severity}
+              onChange={(e) => setSeverity(e.target.value)}
+              disabled={busy}
+            >
+              <option value="">Keep current severity</option>
+              {SEVERITIES.map((v) => (
+                <option key={v} value={v}>
+                  {v === 'info' ? 'Informational' : v[0].toUpperCase() + v.slice(1)}
+                </option>
+              ))}
+            </select>
+
+            {canApplyAiSeverity && (
+              <button
+                type="button"
+                className="border border-accent/40 bg-surface px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-accent hover:text-canvas transition-colors"
+                onClick={() => setSeverity(finding.ai_severity)}
+                disabled={busy}
+              >
+                Use AI suggestion: {aiSevLabel}
+              </button>
+            )}
+          </div>
+
+          <textarea
+            rows={2}
+            className={`${inputCls} w-full`}
+            placeholder="Verification notes (record what you observed in DVWA or why this finding is rejected/needs retest)"
             value={remarks}
             onChange={(e) => setRemarks(e.target.value)}
             required
@@ -477,24 +670,45 @@ export function ReviewPanel({ findingId, reload, setError }) {
             disabled={busy}
           />
 
-          <button className={btnCls} disabled={busy}>
-            {busy ? 'Saving review…' : 'Submit review'}
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-ink/60">Quick note:</span>
+              {QUICK_REMARK_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  className="border border-line bg-surface px-2 py-0.5 text-[11px] text-ink/80 hover:border-ink hover:text-ink transition-colors"
+                  onClick={() => setRemarks(tpl.text)}
+                  disabled={busy}
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
+
+            <button className={btnCls} disabled={busy}>
+              {busy ? 'Saving review…' : 'Submit review'}
+            </button>
+          </div>
         </form>
 
-        <div className="space-y-1">
+        <div className="space-y-1.5 border-t border-line/70 pt-2">
           <p className="field-kicker">Review history</p>
           {reviews.length === 0 && (
             <p className="text-xs text-ink/60">No reviews recorded yet.</p>
           )}
           {reviews.map((r) => (
-            <div key={r.id} className="border border-line p-2 text-xs">
-              <strong>{r.assessor_name || 'Assessor'}</strong>
-              <span> → {decisionLabels[r.decision] || r.decision}</span>
-              {r.remarks && <p className="mt-1">{r.remarks}</p>}
-              <span className="text-ink/50">
-                {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : 'Time not recorded'}
-              </span>
+            <div key={r.id} className="border border-line bg-surface p-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong>{r.assessor_name || 'Assessor'}</strong>
+                  <Badge value={r.decision} />
+                </div>
+                <span className="text-[11px] text-ink/55">
+                  {r.reviewed_at ? new Date(r.reviewed_at).toLocaleString() : 'Time not recorded'}
+                </span>
+              </div>
+              {r.remarks && <p className="mt-1 text-ink/85">{r.remarks}</p>}
             </div>
           ))}
         </div>
@@ -584,6 +798,16 @@ export function FindingRow({
   reload,
   setError,
 }) {
+  const [showAi, setShowAi] = useState(true);
+
+  const activeToggleCls =
+    'border border-accent bg-accent/10 px-3 py-1.5 text-sm font-medium text-accent hover:bg-accent hover:text-canvas disabled:opacity-50';
+
+  function handleAnalyzeClick() {
+    setShowAi(true);
+    onAnalyze();
+  }
+
   return (
     <>
       <tr className={isOpen ? 'is-open' : undefined}>
@@ -716,13 +940,30 @@ export function FindingRow({
               {/* Controls moved up: they act as a toolbar for the whole card. */}
               {!archivedView && (
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className={btnGhostCls} disabled={analyzing} onClick={onAnalyze}>
+                  <button type="button" className={btnGhostCls} disabled={analyzing} onClick={handleAnalyzeClick}>
                     {analyzing ? 'Analyzing…' : f.ai_explanation ? 'Re-analyze with AI' : 'Analyze with AI'}
                   </button>
-                  <button type="button" className={btnGhostCls} onClick={onWalkthrough}>
-                    {showWalkthrough ? 'Hide walkthrough' : 'Recreate vulnerability'}
+                  {f.ai_explanation && !analyzing && (
+                    <button
+                      type="button"
+                      className={showAi ? activeToggleCls : btnGhostCls}
+                      onClick={() => setShowAi((v) => !v)}
+                    >
+                      {showAi ? 'Hide AI analysis' : 'Show AI analysis'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={showWalkthrough ? activeToggleCls : btnGhostCls}
+                    onClick={onWalkthrough}
+                  >
+                    {showWalkthrough ? 'Close walkthrough' : 'Recreate walkthrough'}
                   </button>
-                  <button type="button" className={btnGhostCls} onClick={onReview}>
+                  <button
+                    type="button"
+                    className={showReview ? activeToggleCls : btnGhostCls}
+                    onClick={onReview}
+                  >
                     {showReview ? 'Close review' : 'Review'}
                   </button>
                 </div>
@@ -732,21 +973,22 @@ export function FindingRow({
                 <p className="border border-line bg-surface px-3 py-2 text-xs">AI is analyzing this finding…</p>
               )}
 
-              {f.ai_explanation && !analyzing && (
-                <AiPanel finding={f} notes={aiNotes} />
+              {f.ai_explanation && !analyzing && showAi && (
+                <AiPanel finding={f} notes={aiNotes} onClose={() => setShowAi(false)} />
               )}
 
               {!archivedView && showWalkthrough && (
-                <WalkthroughPanel finding={f} fallbackOrigin={targetOrigin} />
+                <WalkthroughPanel finding={f} fallbackOrigin={targetOrigin} onClose={onWalkthrough} />
               )}
 
               {!archivedView && showReview && (
-                <ReviewPanel findingId={f.id} reload={reload} setError={setError} />
+                <ReviewPanel findingId={f.id} finding={f} reload={reload} setError={setError} onClose={onReview} />
               )}
 
               {/* Raw scanner input sits below the interpretation, collapsed. */}
               {(f.description || f.remediation) && (
                 <div className="finding-evidence-group space-y-2">
+                  <span className="field-kicker">Scanner description &amp; remediation</span>
                   {f.description && (
                     <details>
                       <summary>Scanner description</summary>
