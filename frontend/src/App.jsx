@@ -168,7 +168,9 @@ function AppInner() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark">V</div>
+          <div className="brand-mark">
+            <img src="/logo.svg" alt="VulneraLens logo" />
+          </div>
           <div>
             <div className="brand-name">
               Vulnera<span>Lens</span>

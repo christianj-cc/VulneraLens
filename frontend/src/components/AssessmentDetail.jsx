@@ -649,8 +649,8 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
               >
                 <option value="all">All Scanners (Nmap + DNS, Nikto, OWASP ZAP)</option>
                 <option value="nmap_dns">Nmap + DNS Enumeration</option>
-                <option value="zap">OWASP ZAP</option>
                 <option value="nikto">Nikto Web Server Checks</option>
+                <option value="zap">OWASP ZAP</option>
               </select>
             </label>
             <button
@@ -679,8 +679,8 @@ function Scans({ assessmentId, targets, scans, reload, setError }) {
               <p><b>All Scanners:</b> runs Nmap + DNS, Nikto, and OWASP ZAP sequentially in one scan so they do not overload DVWA or ZAP concurrently.</p>
               <p><b>Nmap:</b> identifies open ports and service/version details; service detection may be incomplete or inaccurate.</p>
               <p><b>DNS Enumeration:</b> resolves the configured hostname to address records; it does not perform broad third-party domain enumeration.</p>
-              <p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p>
               <p><b>Nikto:</b> checks web-server configuration and common exposed resources; findings are indicators that require manual verification.</p>
+              <p><b>OWASP ZAP:</b> spiders and checks DVWA using its API and configured authentication; scans may miss vulnerabilities and active checks can modify test data.</p>
             </div>
           </details>
         </div>

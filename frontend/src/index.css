@@ -38,10 +38,11 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   overflow: hidden;
 }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 30px; border-bottom: 1px solid rgba(245,240,232,.16); }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; background: #6B263D; color: white; font-family: Georgia,serif; font-size: 22px; }
-.brand-name { font-size: 18px; letter-spacing: -.6px; font-weight: 700; }
+.brand-mark { width: 44px; height: 44px; display: grid; place-items: center; color: white; font-family: Georgia,serif; font-size: 22px; }
+.brand-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.brand-name { font-size: 22px; letter-spacing: -.6px; font-weight: 700; }
 .brand-name span { color: #D8A8B5; }
-.brand-caption { margin-top: 3px; font-size: 9px; letter-spacing: 1.4px; color: #C5B8B9; }
+.brand-caption { margin-top: 3px; margin-left: 3px; font-size: 9px; letter-spacing: 1.4px; color: #C5B8B9; }
 .workspace-label,.nav-heading { color: #B5A7A9; font-size: 10px; letter-spacing: 1.3px; font-weight: 700; }
 .workspace-label { padding: 25px 10px 10px; }
 .side-nav {
@@ -628,3 +629,114 @@ input:focus,select:focus,textarea:focus { outline:2px solid rgba(107,38,61,.16);
 
 .modal-danger-btn:hover { opacity: 0.9; }
 .modal-danger-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+
+/* ------------------------------------------------------------------ */
+/* Login page                                                         */
+/* ------------------------------------------------------------------ */
+
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 32px 20px;
+  background:
+    radial-gradient(circle at 20% 20%, rgba(107, 38, 61, 0.06), transparent 40%),
+    radial-gradient(circle at 80% 80%, rgba(107, 38, 61, 0.05), transparent 45%),
+    #F5F0E8;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  background: #FBF9F5;
+  border: 1px solid #D3C7B8;
+  padding: 32px 32px 28px;
+  box-shadow: 0 2px 12px rgba(51, 45, 48, 0.06);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid #E4DCD2;
+}
+
+.login-brand .brand-mark {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.login-brand .brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.login-brand .brand-name {
+  font-size: 22x;
+  letter-spacing: -.6px;
+  font-weight: 700;
+  color: #332D30;
+  line-height: 1.1;
+}
+
+.login-brand .brand-name span {
+  color: #6B263D;
+}
+
+.login-brand .brand-caption {
+  margin-top: 3px;
+  font-size: 9px;
+  letter-spacing: 1.4px;
+  color: #8A7E80;
+}
+
+.login-heading {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #332D30;
+}
+
+.login-subheading {
+  margin: 0 0 20px;
+  font-size: 12px;
+  color: #796D6F;
+  line-height: 1.5;
+}
+
+.login-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.login-card button[type="submit"] {
+  margin-bottom: 16px;
+}
+
+.login-hint {
+  margin: 0;
+  font-size: 11px;
+  color: #928587;
+  text-align: center;
+}
+
+.login-footer {
+  margin: 0;
+  font-size: 11px;
+  color: #928587;
+  letter-spacing: .3px;
+}

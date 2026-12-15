@@ -957,7 +957,7 @@ export function FindingRow({
                     className={showWalkthrough ? activeToggleCls : btnGhostCls}
                     onClick={onWalkthrough}
                   >
-                    {showWalkthrough ? 'Close walkthrough' : 'Recreate walkthrough'}
+                    {showWalkthrough ? 'Close walkthrough' : 'Recreate vulnerability'}
                   </button>
                   <button
                     type="button"

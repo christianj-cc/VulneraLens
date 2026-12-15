@@ -59,40 +59,49 @@ export default function Login({ onLogin }) {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-6">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm space-y-4 border border-line bg-surface p-6"
-      >
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">
-            Vulnera<span className="text-accent">Lens</span>
-          </h1>
-          <p className="text-sm text-ink/70">Sign in to continue</p>
+    <div className="login-page">
+      <form onSubmit={submit} className="login-card">
+        <div className="login-brand">
+          <div className="brand-mark">
+            <img src="/logo-1.svg" alt="VulneraLens logo" />
+          </div>
+          <div>
+            <div className="brand-name">
+              Vulnera<span>Lens</span>
+            </div>
+            <div className="brand-caption">SECURITY ASSESSMENT</div>
+          </div>
         </div>
 
-        <Field label="Email">
-          <input
-            type="email"
-            className={inputCls}
-            value={form.email}
-            onChange={set('email')}
-            required
-            autoComplete="username"
-          />
-        </Field>
+        <h1 className="login-heading">Sign in</h1>
+        <p className="login-subheading">
+          Enter your account credentials to continue.
+        </p>
 
-        <Field label="Password">
-          <input
-            type="password"
-            className={inputCls}
-            value={form.password}
-            onChange={set('password')}
-            required
-            minLength={8}
-            autoComplete="current-password"
-          />
-        </Field>
+        <div className="login-fields">
+          <Field label="Email">
+            <input
+              type="email"
+              className={inputCls}
+              value={form.email}
+              onChange={set('email')}
+              required
+              autoComplete="username"
+            />
+          </Field>
+
+          <Field label="Password">
+            <input
+              type="password"
+              className={inputCls}
+              value={form.password}
+              onChange={set('password')}
+              required
+              minLength={8}
+              autoComplete="current-password"
+            />
+          </Field>
+        </div>
 
         <ErrorMsg message={error} />
 
@@ -104,10 +113,14 @@ export default function Login({ onLogin }) {
           {busy ? 'Verifying session…' : 'Sign in'}
         </button>
 
-        <p className="text-xs text-ink/60 text-center">
+        <p className="login-hint">
           Need an account? Ask an administrator to create one for you.
         </p>
       </form>
+
+      <p className="login-footer">
+        Authorized testing only · Local lab use
+      </p>
     </div>
   );
 }
