@@ -521,191 +521,547 @@ router.get('/:id/report', authorize('administrator', 'assessor'), async (req, re
     }
     const totalAllFindings = Object.values(statusTotals).reduce((sum, c) => sum + c, 0);
 
-    // Build the PDF in memory before sending the response.
+        // Build the PDF in memory before sending the response.
     const pdfBuffer = await new Promise((resolve, reject) => {
-      const doc = new PDFDocument({ margin: 48 });
+      const doc = new PDFDocument({
+        margin: 48,
+        size: 'A4',
+        bufferPages: true,   // enables "Page X of Y" at the end
+      });
       const chunks = [];
 
       doc.on('data', (chunk) => chunks.push(chunk));
       doc.on('error', reject);
       doc.on('end', () => resolve(Buffer.concat(chunks)));
 
-      const sectionTitle = (title) => {
-        doc.moveDown(0.8);
-        doc.fontSize(14).fillColor('#6B263D').text(title);
-        doc.fillColor('#000000');
-        doc.moveDown(0.25);
+      // ---- Design tokens (same palette as the app) ----
+      const C = {
+        canvas: '#F5F0E8',
+        surface: '#E9E0D5',
+        accent: '#6B263D',
+        ink: '#332D30',
+        line: '#D3C7B8',
+        divider: '#E4DCD2',
+        muted: '#796D6F',
+        paleText: '#FBF9F5',
+        severity: {
+          critical: '#7E1E2D',
+          high: '#B84A4A',
+          medium: '#C38A35',
+          low: '#A9A044',
+          info: '#87939B',
+        },
+        status: {
+          confirmed: '#365B35',
+          false_positive: '#8A3434',
+          mitigated: '#655C5C',
+          open: '#76551C',
+        },
       };
 
-      doc.fontSize(20).fillColor('#332D30').text('VulneraLens Security Assessment Report');
-      doc.fillColor('#000000');
-      doc.fontSize(9).text('Authorized Web Application Security Assessment · Confirmed Findings Only');
+      const PW = doc.page.width;
+      const PH = doc.page.height;
+      const M = doc.page.margins.left;
+      const CW = PW - M * 2;
 
-      doc.moveDown();
-      doc.fontSize(11).text(`Assessment: ${safeText(assessment.name)}`);
-      doc.fontSize(10).text(`Assessment ID: ${assessmentId} | Status: ${safeText(assessment.status)}`);
-      doc.text(`Created: ${safeText(assessment.created_at)} | Generated: ${new Date().toLocaleString()}`);
-      if (assessment.description) {
+      // ---- Small drawing helpers ----
+
+      const severityLabel = (sev) =>
+        String(sev || 'info')[0].toUpperCase() + String(sev || 'info').slice(1);
+
+      const drawBadge = (text, color, x, y, opts = {}) => {
+        const fontSize = opts.fontSize || 8;
+        const padX = 6;
+        const h = fontSize + 6;
+        doc.fontSize(fontSize).font('Helvetica-Bold');
+        const w = doc.widthOfString(text) + padX * 2;
+        doc.save()
+          .roundedRect(x, y, w, h, 2).fill(color)
+          .fillColor(C.paleText).text(text, x + padX, y + 3, { lineBreak: false })
+          .restore();
+        return w;
+      };
+
+      const sectionHeading = (title) => {
+        doc.moveDown(1);
+        doc.fontSize(14).font('Helvetica-Bold').fillColor(C.ink)
+          .text(title, M, doc.y, { width: CW });
+        const y = doc.y + 4;
+        doc.moveTo(M, y).lineTo(M + CW, y).strokeColor(C.line).stroke();
+        doc.moveDown(0.6);
+        doc.fillColor(C.ink).fontSize(10).font('Helvetica');
+      };
+
+      const kicker = (text) => {
         doc.moveDown(0.3);
-        doc.text(`Description: ${safeText(assessment.description)}`);
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+          .text(String(text).toUpperCase(), M, doc.y, { width: CW, characterSpacing: 0.5 });
+        doc.moveDown(0.15);
+        doc.fontSize(10).font('Helvetica').fillColor(C.ink);
+      };
+
+      const body = (text, opts = {}) => {
+        doc.fontSize(opts.size || 10).font('Helvetica')
+          .fillColor(opts.color || C.ink)
+          .text(safeText(text, opts.max || 4000), { width: CW, align: opts.align || 'left' });
+      };
+
+      const keyValueGrid = (rows) => {
+        // 2-column grid: label on left half, value on right
+        const colGap = 16;
+        const colW = (CW - colGap) / 2;
+        const rowH = 34;
+        let col = 0;
+        let y = doc.y;
+        for (const [label, value] of rows) {
+          const x = M + col * (colW + colGap);
+          doc.fontSize(7).font('Helvetica-Bold').fillColor(C.muted)
+            .text(label.toUpperCase(), x, y, { width: colW, characterSpacing: 0.5 });
+          doc.fontSize(9).font('Courier').fillColor(C.ink)
+            .text(safeText(value, 300), x, y + 11, { width: colW });
+          col += 1;
+          if (col === 2) {
+            col = 0;
+            y += rowH;
+          }
+        }
+        doc.x = M;
+        doc.y = y + (col > 0 ? rowH : 0);
+      };
+
+      const rule = () => {
+        doc.moveDown(0.4);
+        doc.moveTo(M, doc.y).lineTo(M + CW, doc.y).strokeColor(C.divider).stroke();
+        doc.moveDown(0.4);
+      };
+
+      const ensureSpace = (needed = 80) => {
+        if (doc.y + needed > PH - 60) doc.addPage();
+      };
+
+      // ============================================================
+      // COVER PAGE
+      // ============================================================
+      // Full-bleed accent header
+      doc.rect(0, 0, PW, 200).fill(C.accent);
+      doc.fillColor(C.paleText).fontSize(30).font('Helvetica-Bold')
+        .text('VulneraLens', M, 70);
+      doc.fontSize(12).font('Helvetica')
+        .text('Security Assessment Report', M, 108);
+      doc.fontSize(9).fillColor(C.paleText).fillOpacity(0.85)
+        .text('AI-Assisted Web Application Security Assessment', M, 130);
+      doc.fillOpacity(1);
+
+      // Assessment name below the header band
+      doc.fillColor(C.ink).fontSize(22).font('Helvetica-Bold')
+        .text(safeText(assessment.name, 200), M, 240, { width: CW });
+      doc.fillColor(C.muted).fontSize(11).font('Helvetica')
+        .text(`Assessment #${assessmentId}`, M, doc.y + 4);
+
+      // Metadata block
+      doc.moveDown(2);
+      const coverMetaY = doc.y;
+      const coverMeta = [
+        ['Status', safeText(assessment.status)],
+        ['Prepared by', safeText(assessment.created_by_name || 'VulneraLens user')],
+        ['Generated', new Date().toLocaleString()],
+        ['Confirmed findings', `${findings.length} of ${totalAllFindings}`],
+      ];
+      let cy = coverMetaY;
+      for (const [k, v] of coverMeta) {
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+          .text(k.toUpperCase(), M, cy, { width: 200, characterSpacing: 0.5 });
+        doc.fontSize(11).font('Helvetica').fillColor(C.ink)
+          .text(v, M + 160, cy, { width: CW - 160 });
+        cy += 22;
       }
 
-      sectionTitle('Authorized Target Scope');
+      // Footer band on cover
+      doc.fontSize(8).fillColor(C.muted)
+        .text('CONFIDENTIAL — Authorized testing only. This report contains findings from a deliberately-vulnerable lab target.',
+          M, PH - 80, { width: CW, align: 'center' });
+
+      // ============================================================
+      // PAGE 2 — Executive summary
+      // ============================================================
+      doc.addPage();
+
+      sectionHeading('Executive Summary');
+      body(
+        `This report contains ${findings.length} confirmed finding${findings.length === 1 ? '' : 's'} out of ${totalAllFindings} active findings recorded for this assessment. Only findings that have been explicitly confirmed by a human assessor are included. Pending, rejected, and mitigated findings are excluded.`
+      );
+
+      // Severity breakdown with colored bars
+      doc.moveDown(0.8);
+      kicker('Confirmed findings by severity');
+      const sevOrder = ['critical', 'high', 'medium', 'low', 'info'];
+      const maxCount = Math.max(1, ...sevOrder.map((s) => confirmedBySev[s] || 0));
+      const barMaxW = CW - 130;
+      for (const sev of sevOrder) {
+        const count = confirmedBySev[sev] || 0;
+        const y = doc.y;
+        doc.circle(M + 5, y + 6, 4).fill(C.severity[sev]);
+        doc.fillColor(C.ink).fontSize(10).font('Helvetica')
+          .text(severityLabel(sev), M + 18, y, { width: 90 });
+        doc.rect(M + 110, y + 3, barMaxW, 8).fill('#EAE3DA');
+        if (count > 0) {
+          doc.rect(M + 110, y + 3, barMaxW * (count / maxCount), 8).fill(C.severity[sev]);
+        }
+        doc.fillColor(C.ink).fontSize(10).font('Helvetica-Bold')
+          .text(String(count), M + CW - 30, y, { width: 30, align: 'right' });
+        doc.moveDown(0.9);
+      }
+
+      // Status breakdown as a compact strip
+      doc.moveDown(0.4);
+      kicker('All active findings by status');
+      const statusStrip = [
+        ['Pending review', statusTotals.open, C.status.open],
+        ['Confirmed', statusTotals.confirmed, C.status.confirmed],
+        ['Rejected', statusTotals.false_positive, C.status.false_positive],
+        ['Mitigated', statusTotals.mitigated, C.status.mitigated],
+      ];
+      const stripColW = CW / 4;
+      const stripY = doc.y;
+      statusStrip.forEach(([label, count, color], i) => {
+        const x = M + i * stripColW;
+        doc.rect(x, stripY, stripColW - 8, 4).fill(color);
+        doc.fontSize(16).font('Helvetica-Bold').fillColor(C.ink)
+          .text(String(count), x, stripY + 12, { width: stripColW - 8 });
+        doc.fontSize(8).font('Helvetica').fillColor(C.muted)
+          .text(label.toUpperCase(), x, stripY + 32, { width: stripColW - 8, characterSpacing: 0.5 });
+      });
+      doc.y = stripY + 50;
+
+      // ============================================================
+      // Scope + metadata
+      // ============================================================
+      sectionHeading('Target & Scope');
       if (!targets.length) {
-        doc.fontSize(10).text('No linked target records.');
+        body('No linked target records.');
       } else {
-        for (const t of targets) {
-          doc.fontSize(10).text(
-            `- ${safeText(t.target_url)} (Type: ${safeText(t.target_type)}, Authorized: ${t.authorized ? 'Yes' : 'No'})`
-          );
-        }
+        keyValueGrid(
+          targets.flatMap((t, i) => [
+            [`Target ${i + 1}`, t.target_url],
+            ['Type / authorized', `${t.target_type} · ${t.authorized ? 'Yes' : 'No'}`],
+          ])
+        );
+      }
+      if (assessment.description) {
+        kicker('Description');
+        body(assessment.description, { align: 'justify' });
       }
 
-      sectionTitle('Executive Summary (Confirmed Findings)');
-      doc.fontSize(10).text(
-        `Confirmed findings included in report: ${findings.length} of ${totalAllFindings} total active findings (Pending: ${statusTotals.open} | Rejected: ${statusTotals.false_positive} | Mitigated: ${statusTotals.mitigated}).`
-      );
-      doc.text(
-        `Severity breakdown — Critical: ${confirmedBySev.critical} | High: ${confirmedBySev.high} | Medium: ${confirmedBySev.medium} | Low: ${confirmedBySev.low} | Info: ${confirmedBySev.info}`
-      );
+      sectionHeading('Assessment Methodology');
+      body('This assessment followed an authorized, non-destructive lab testing workflow:', { size: 9 });
+      doc.moveDown(0.3);
+      const methodology = [
+        'Scope Definition — testing was strictly limited to the authorized DVWA target boundary (ALLOWED_TARGET_HOSTS).',
+        'Reconnaissance & Discovery — DNS address resolution and Nmap service/port enumeration.',
+        'Automated Web & Server Scanning — authenticated OWASP ZAP spider + active scan and Nikto server checks.',
+        'AI-Assisted Triage — sensitive credentials and cookies were redacted prior to any advisory AI explanation or remediation guidance.',
+        'Human Verification & Reporting — every finding requires assessor validation before inclusion in this confirmed-only report.',
+      ];
+      for (const step of methodology) {
+        doc.fontSize(9).fillColor(C.ink)
+          .text(`· ${step}`, M + 6, doc.y, { width: CW - 6, align: 'justify' });
+        doc.moveDown(0.15);
+      }
+      doc.moveDown(0.3);
+      doc.fontSize(8).fillColor(C.muted)
+        .text('Framework references: OWASP Top 10 (2021), OWASP Web Security Testing Guide (WSTG v4.2), MITRE CWE, NIST SP 800-115.',
+          M, doc.y, { width: CW });
 
-      sectionTitle('Assessment Methodology & Framework References');
-      doc.fontSize(9).text(
-        'This assessment followed an authorized, non-destructive lab testing workflow:'
-      );
-      doc.text(
-        '1. Scope Definition: Testing strictly limited to the authorized DVWA target boundary (ALLOWED_TARGET_HOSTS).'
-      );
-      doc.text(
-        '2. Reconnaissance & Discovery: DNS address resolution and Nmap service/port enumeration.'
-      );
-      doc.text(
-        '3. Automated Web & Server Scanning: Authenticated OWASP ZAP spider + active scan and Nikto server checks.'
-      );
-      doc.text(
-        '4. AI-Assisted Triage: Sensitive credentials/cookies redacted prior to advisory AI explanation and remediation guidance.'
-      );
-      doc.text(
-        '5. Human Verification & Reporting: Every finding requires assessor validation before inclusion in this confirmed-only report.'
-      );
-      doc.moveDown(0.2);
-      doc.text(
-        'Framework References: OWASP Top 10 (2021), OWASP Web Security Testing Guide (WSTG v4.2), MITRE CWE, and NIST SP 800-115.'
-      );
-
-      sectionTitle('Scan Summary');
-      doc.fontSize(10).text(`Total active scan runs: ${scans.length}`);
+      // ============================================================
+      // Scan summary & tool runs (compact, table-like)
+      // ============================================================
+      sectionHeading('Scan Summary');
       if (!scans.length) {
-        doc.text('No scans recorded.');
-      }
-      for (const scan of scans) {
-        doc.moveDown(0.25);
-        doc.fontSize(10).text(`${safeText(scan.scanner_type)} — ${safeText(scan.status)}`);
-        doc.fontSize(9).text(
-          `Started: ${safeText(scan.started_at)} | Completed: ${safeText(scan.completed_at)} | Duration: ${scan.duration_ms ?? 'N/A'} ms`
-        );
-        if (scan.error_message) {
-          doc.text(`Error: ${safeText(scan.error_message, 1000)}`);
+        body('No scans recorded.');
+      } else {
+        body(`Total active scan runs: ${scans.length}`, { size: 10 });
+        doc.moveDown(0.3);
+        for (const scan of scans) {
+          ensureSpace(30);
+          const y = doc.y;
+          doc.fontSize(9).font('Helvetica-Bold').fillColor(C.ink)
+            .text(safeText(scan.scanner_type), M, y, { width: CW - 100 });
+          doc.fontSize(9).font('Helvetica').fillColor(C.muted)
+            .text(safeText(scan.status), M + CW - 100, y, { width: 100, align: 'right' });
+          doc.fontSize(8).fillColor(C.muted)
+            .text(
+              `Started ${safeText(scan.started_at)}  ·  Completed ${safeText(scan.completed_at)}  ·  Duration ${scan.duration_ms ?? 'N/A'} ms`,
+              M, y + 12, { width: CW }
+            );
+          if (scan.error_message) {
+            doc.fillColor(C.severity.high).fontSize(8)
+              .text(`Error: ${safeText(scan.error_message, 400)}`, M, doc.y, { width: CW });
+          }
+          doc.moveDown(0.35);
         }
       }
 
-      sectionTitle('Tool Execution Details');
+      sectionHeading('Tool Execution Details');
       if (!toolRuns.length) {
-        doc.fontSize(10).text('No individual tool execution records found.');
-      }
-      for (const tool of toolRuns) {
-        doc.fontSize(10).text(
-          `${safeText(tool.tool_name)}${tool.tool_version ? ` (${safeText(tool.tool_version, 100)})` : ''} — ${safeText(tool.status)}`
-        );
-        doc.fontSize(9).text(
-          `Started: ${safeText(tool.started_at)} | Completed: ${safeText(tool.completed_at)} | Duration: ${tool.duration_ms ?? 'N/A'} ms`
-        );
-        if (tool.command_config) {
-          doc.text(`Configuration: ${safeText(tool.command_config, 1000)}`);
+        body('No individual tool execution records found.');
+      } else {
+        for (const tool of toolRuns) {
+          ensureSpace(50);
+          const y = doc.y;
+          doc.fontSize(10).font('Helvetica-Bold').fillColor(C.ink)
+            .text(safeText(tool.tool_name), M, y, { width: CW - 120 });
+          if (tool.tool_version) {
+            doc.fontSize(8).font('Courier').fillColor(C.muted)
+              .text(safeText(tool.tool_version, 60), M + CW - 120, y + 1, { width: 120, align: 'right' });
+          }
+          doc.fontSize(8).font('Helvetica').fillColor(C.muted)
+            .text(
+              `Status: ${safeText(tool.status)}  ·  Duration: ${tool.duration_ms ?? 'N/A'} ms`,
+              M, y + 14, { width: CW }
+            );
+          if (tool.command_config) {
+            doc.fontSize(8).font('Courier').fillColor(C.ink)
+              .text(safeText(tool.command_config, 400), M + 6, doc.y, { width: CW - 6 });
+          }
+          if (tool.error_message) {
+            doc.fontSize(8).font('Helvetica').fillColor(C.severity.high)
+              .text(`Error: ${safeText(tool.error_message, 400)}`, M, doc.y, { width: CW });
+          }
+          doc.moveDown(0.4);
         }
-        if (tool.error_message) {
-          doc.text(`Error: ${safeText(tool.error_message, 1000)}`);
-        }
-        doc.moveDown(0.25);
       }
 
-      sectionTitle('Confirmed Findings');
+      // ============================================================
+      // FINDINGS
+      // ============================================================
+      doc.addPage();
+      sectionHeading('Confirmed Findings');
+
       if (!findings.length) {
-        doc.fontSize(10).text('No confirmed findings were recorded for this assessment.');
+        body('No confirmed findings were recorded for this assessment.');
       }
 
       findings.forEach((finding, index) => {
-        doc.moveDown(0.7);
-        doc.fontSize(12).fillColor('#332D30').text(
-          `${index + 1}. [${String(finding.severity).toUpperCase()}] ${safeText(finding.title, 200)}`
-        );
-        doc.fillColor('#000000');
+        ensureSpace(200);
 
-        doc.fontSize(9).text(
-          `Category: ${safeText(finding.category)} | Source Tool: ${safeText(finding.source_tool)} | Method: ${safeText(finding.http_method)} | Parameter: ${safeText(finding.affected_parameter)}`
-        );
-        doc.text(`Affected URL: ${safeText(finding.affected_url, 500)}`);
-        if (finding.payload) {
-          doc.text(`Captured Payload: ${safeText(finding.payload, 800)}`);
+        // Divider between findings (except before the first)
+        if (index > 0) rule();
+
+        // Header: severity badge + title
+        const headerY = doc.y;
+        drawBadge(String(finding.severity || 'info').toUpperCase(),
+          C.severity[finding.severity] || C.severity.info,
+          M, headerY, { fontSize: 9 });
+        doc.fontSize(14).font('Helvetica-Bold').fillColor(C.ink)
+          .text(`${index + 1}. ${safeText(finding.title, 200)}`, M + 62, headerY - 2, { width: CW - 62 });
+        doc.moveDown(0.4);
+
+        // Status row
+        const statusY = doc.y;
+        drawBadge(String(finding.status || 'confirmed').toUpperCase(),
+          C.status[finding.status] || C.status.confirmed,
+          M, statusY, { fontSize: 7 });
+        doc.fontSize(8).fillColor(C.muted)
+          .text(
+            `Source: ${safeText(finding.source_tool || finding.scanner_type || 'Scan')}   ·   Scan #${finding.scan_id}   ·   Severity: ${severityLabel(finding.severity)}`,
+            M + 90, statusY + 1, { width: CW - 90 }
+          );
+        doc.moveDown(0.7);
+
+        // Metadata grid (endpoint / parameter / payload / scan)
+        const metaRows = [
+          ['Endpoint', `${finding.http_method || 'HTTP'} ${finding.affected_url || 'Not captured'}`],
+          ['Parameter', finding.affected_parameter || 'Not captured'],
+          ['Captured payload', finding.payload || 'Not captured'],
+          ['Affected location', finding.ai_affected_location || finding.affected_url || 'Not established'],
+        ];
+        kicker('Captured metadata');
+        keyValueGrid(metaRows);
+
+        // AI Analysis box
+        if (finding.ai_explanation) {
+          doc.moveDown(0.5);
+          const boxStartY = doc.y;
+          const innerPad = 10;
+
+          // Header bar (accent background, like the app's AiPanel)
+          doc.rect(M, doc.y, CW, 20).fill(C.accent);
+          doc.fillColor(C.paleText).fontSize(8).font('Helvetica-Bold')
+            .text('AI ANALYSIS', M + innerPad, doc.y + 6, { lineBreak: false, characterSpacing: 0.8 })
+            .font('Helvetica').fontSize(8).fillOpacity(0.85)
+            .text('Advisory interpretation — assessor must verify',
+              M + innerPad + 80, doc.y - 10, { lineBreak: false });
+          doc.fillOpacity(1);
+          doc.moveDown(0.4);
+
+          // classification + confidence strip
+          const classLine = [];
+          if (finding.ai_classification) {
+            classLine.push(finding.ai_classification.replaceAll('_', ' '));
+          }
+          if (finding.ai_model) classLine.push(`model: ${finding.ai_model}`);
+          if (finding.ai_confidence) classLine.push(`confidence: ${finding.ai_confidence}`);
+          if (classLine.length) {
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text(classLine.join(' · ').toUpperCase(), M + innerPad, doc.y, { width: CW - innerPad * 2, characterSpacing: 0.5 });
+            doc.moveDown(0.2);
+          }
+
+          // explanation
+          doc.fontSize(9).font('Helvetica').fillColor(C.ink)
+            .text(safeText(finding.ai_explanation, 3000),
+              M + innerPad, doc.y, { width: CW - innerPad * 2, align: 'justify' });
+          doc.moveDown(0.3);
+
+          if (finding.ai_root_cause) {
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text('LIKELY ROOT CAUSE', M + innerPad, doc.y, { characterSpacing: 0.5 });
+            doc.fontSize(9).font('Helvetica').fillColor(C.ink)
+              .text(safeText(finding.ai_root_cause, 1500), M + innerPad, doc.y + 10, { width: CW - innerPad * 2, align: 'justify' });
+            doc.moveDown(0.3);
+          }
+
+          if (finding.ai_triggered_fields) {
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text('TRIGGERED FIELDS', M + innerPad, doc.y, { characterSpacing: 0.5 });
+            doc.fontSize(9).font('Courier').fillColor(C.ink)
+              .text(safeText(finding.ai_triggered_fields, 800), M + innerPad, doc.y + 10, { width: CW - innerPad * 2 });
+            doc.moveDown(0.3);
+          }
+
+          // Severity comparison
+          if (finding.ai_severity) {
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text('SEVERITY COMPARISON', M + innerPad, doc.y, { characterSpacing: 0.5 });
+            doc.moveDown(0.15);
+            const compY = doc.y;
+            drawBadge(`Scanner ${severityLabel(finding.severity).toUpperCase()}`,
+              C.severity[finding.severity] || C.severity.info, M + innerPad, compY, { fontSize: 7 });
+            doc.fontSize(9).fillColor(C.muted).text('vs', M + innerPad + 115, compY + 2, { lineBreak: false });
+            drawBadge(`AI ${severityLabel(finding.ai_severity).toUpperCase()}`,
+              C.severity[finding.ai_severity] || C.severity.info, M + innerPad + 135, compY, { fontSize: 7 });
+            if (finding.ai_severity !== finding.severity) {
+              doc.fontSize(8).font('Helvetica-Bold').fillColor(C.status.false_positive)
+                .text('DIFFERS', M + innerPad + 220, compY + 3, { lineBreak: false });
+            }
+            doc.moveDown(0.5);
+          }
+
+          // remediation
+          if (finding.ai_remediation) {
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text('SUGGESTED REMEDIATION', M + innerPad, doc.y, { characterSpacing: 0.5 });
+            doc.moveDown(0.15);
+            const steps = String(finding.ai_remediation)
+              .split('\n')
+              .map((l) => l.replace(/^\s*\d+[.)]\s*/, '').trim())
+              .filter(Boolean);
+            for (const line of steps) {
+              doc.fontSize(9).font('Helvetica').fillColor(C.ink)
+                .text(`· ${safeText(line, 600)}`, M + innerPad + 6, doc.y, { width: CW - innerPad * 2 - 6 });
+              doc.moveDown(0.15);
+            }
+          }
+
+          // Close the box: left rule to visually mark the whole AI section
+          doc.moveDown(0.4);
+          const boxEndY = doc.y;
+          doc.save()
+            .strokeColor(C.accent).lineWidth(2)
+            .moveTo(M, boxStartY + 20).lineTo(M, boxEndY).stroke()
+            .restore();
+          doc.x = M;
+          doc.moveDown(0.5);
         }
 
-        doc.moveDown(0.2);
-        doc.fontSize(10).text('Scanner Description');
-        doc.fontSize(9).text(safeText(finding.description));
+        // Scanner description
+        if (finding.description) {
+          kicker('Scanner description');
+          body(finding.description, { align: 'justify' });
+        }
 
-        if (finding.ai_explanation || finding.ai_root_cause) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text(
-            `AI Advisory Triage (${safeText(finding.ai_model, 80)}, confidence: ${safeText(finding.ai_confidence, 30)}${finding.ai_classification ? `, ${safeText(finding.ai_classification, 40)}` : ''})`
-          );
-          if (finding.ai_explanation) doc.fontSize(9).text(safeText(finding.ai_explanation));
-          if (finding.ai_root_cause) doc.fontSize(9).text(`Likely Root Cause: ${safeText(finding.ai_root_cause)}`);
-          if (finding.ai_affected_location) doc.fontSize(9).text(`Affected Location: ${safeText(finding.ai_affected_location, 1000)}`);
-          if (finding.ai_triggered_fields) doc.fontSize(9).text(`Triggered Fields: ${safeText(finding.ai_triggered_fields, 1000)}`);
-          if (finding.ai_reproduction_steps) {
-            doc.fontSize(9).text(`Reproduction Guidance: ${safeText(finding.ai_reproduction_steps, 2500)}`);
+        // Evidence (monospace, framed)
+        const hasEvidence = finding.evidence || finding.request_evidence || finding.response_evidence;
+        if (hasEvidence) {
+          kicker('Scanner evidence');
+          const evidenceBlocks = [
+            ['Raw scanner evidence', finding.evidence, 1500],
+            ['Request evidence (redacted)', finding.request_evidence, 2000],
+            ['Response evidence (redacted)', finding.response_evidence, 2000],
+          ].filter(([, v]) => v);
+          for (const [label, value, max] of evidenceBlocks) {
+            ensureSpace(60);
+            doc.fontSize(8).font('Helvetica-Bold').fillColor(C.muted)
+              .text(label.toUpperCase(), M, doc.y, { characterSpacing: 0.5 });
+            doc.moveDown(0.1);
+            doc.fontSize(8).font('Courier').fillColor(C.ink)
+              .text(safeText(value, max), M + 6, doc.y, { width: CW - 6 });
+            doc.moveDown(0.3);
           }
         }
 
+        // Assessor verification
         const reviews = reviewsByFinding.get(finding.id) || [];
         if (reviews.length > 0) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Assessor Verification');
+          kicker('Assessor verification');
           for (const r of reviews.slice(0, 3)) {
-            doc.fontSize(9).text(
-              `- ${safeText(r.assessor_name)} (${safeText(r.decision)}) on ${safeText(r.reviewed_at)}: ${safeText(r.remarks, 800)}`
-            );
+            const y = doc.y;
+            drawBadge(String(r.decision || 'confirmed').toUpperCase(),
+              C.status[r.decision] || C.status.confirmed, M, y, { fontSize: 7 });
+            doc.fontSize(9).font('Helvetica-Bold').fillColor(C.ink)
+              .text(safeText(r.assessor_name || 'Assessor'), M + 90, y, { lineBreak: false });
+            doc.fontSize(8).font('Helvetica').fillColor(C.muted)
+              .text(safeText(r.reviewed_at), M + 220, y + 1, { lineBreak: false });
+            doc.moveDown(0.3);
+            if (r.remarks) {
+              doc.fontSize(9).font('Helvetica').fillColor(C.ink)
+                .text(safeText(r.remarks, 800), M + 6, doc.y, { width: CW - 6, align: 'justify' });
+              doc.moveDown(0.3);
+            }
           }
         }
 
-        if (finding.evidence) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Scanner Evidence');
-          doc.fontSize(8).text(safeText(finding.evidence, 2000));
+        // Scanner remediation (fallback if AI has none)
+        if (!finding.ai_remediation && finding.remediation) {
+          kicker('Remediation');
+          body(finding.remediation, { align: 'justify' });
         }
-
-        if (finding.request_evidence) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Request Evidence (Redacted)');
-          doc.fontSize(8).text(safeText(finding.request_evidence, 2000));
-        }
-
-        if (finding.response_evidence) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('Response Evidence (Redacted)');
-          doc.fontSize(8).text(safeText(finding.response_evidence, 2000));
-        }
-
-        doc.moveDown(0.2);
-        doc.fontSize(10).text('Remediation');
-        doc.fontSize(9).text(safeText(finding.ai_remediation || finding.remediation));
 
         if (finding.references_text) {
-          doc.moveDown(0.2);
-          doc.fontSize(10).text('References');
-          doc.fontSize(8).text(safeText(finding.references_text, 1000));
+          kicker('References');
+          doc.fontSize(8).font('Courier').fillColor(C.ink)
+            .text(safeText(finding.references_text, 800), M, doc.y, { width: CW });
+          doc.moveDown(0.3);
         }
       });
+
+      // ============================================================
+      // FOOTERS on every page (page number + confidentiality)
+      // ============================================================
+      const range = doc.bufferedPageRange();
+      const totalPages = range.count;
+      for (let i = 0; i < totalPages; i++) {
+        doc.switchToPage(i);
+        const footerY = PH - 40;
+        doc.fontSize(8).fillColor(C.muted).font('Helvetica')
+          .text(
+            `VulneraLens · ${safeText(assessment.name, 80)} · Confidential — authorized testing only`,
+            M, footerY, { width: CW - 60, align: 'left' }
+          );
+        doc.fontSize(8).fillColor(C.muted)
+          .text(`Page ${i + 1} of ${totalPages}`,
+            M + CW - 60, footerY, { width: 60, align: 'right' });
+        // Thin rule above the footer
+        doc.moveTo(M, footerY - 4).lineTo(M + CW, footerY - 4)
+          .strokeColor(C.divider).stroke();
+      }
+
+      // Cover page shouldn't have the footer (nice touch)
+      doc.switchToPage(0);
+      doc.rect(0, PH - 60, PW, 60).fill('#FFFFFF'); // paint over the footer we just drew
+      doc.fontSize(8).fillColor(C.muted)
+        .text('CONFIDENTIAL — Authorized testing only. This report contains findings from a deliberately-vulnerable lab target.',
+          M, PH - 80, { width: CW, align: 'center' });
 
       doc.end();
     });
